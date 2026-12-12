@@ -189,8 +189,11 @@ public class PathSharingRegressionTest extends ValidationTestBase {
         @Override
         public boolean isValid(Object value, ConstraintValidatorContext context) {
             context.disableDefaultConstraintViolation();
-            context.buildConstraintViolationWithTemplate("keyed")
-                .addPropertyNode("prop").inIterable().atKey("myKey").addConstraintViolation();
+            // Distinct keys can have the same string representation.
+            for (Object key : List.of(1, "1", 1L)) {
+                context.buildConstraintViolationWithTemplate("keyed")
+                    .addPropertyNode("prop").inIterable().atKey(key).addConstraintViolation();
+            }
             context.buildConstraintViolationWithTemplate("indexed")
                 .addPropertyNode("other").inIterable().atIndex(3).addConstraintViolation();
             return false;
@@ -204,9 +207,17 @@ public class PathSharingRegressionTest extends ValidationTestBase {
 
     @Test
     public void customBuiltViolationPathsWithKeyAndIndexAreCorrect() {
-        final Set<String> paths = pathsOf(validator.validate(new Holder()));
+        final Set<ConstraintViolation<Holder>> violations = validator.validate(new Holder());
+        final Set<Object> keys = new HashSet<>();
+        violations.forEach(v -> v.getPropertyPath().forEach(node -> {
+            if (node.getKey() != null) {
+                keys.add(node.getKey());
+            }
+        }));
+        assertEquals(Set.of(1, "1", 1L), keys);
+        final Set<String> paths = pathsOf(violations);
         // per the Bean Validation node-builder API the key/index attaches to the node preceding the added one
-        assertTrue("expected keyed path, got " + paths, paths.contains("field[myKey].prop"));
+        assertTrue("expected keyed path, got " + paths, paths.contains("field[1].prop"));
         assertTrue("expected indexed path, got " + paths, paths.contains("field[3].other"));
         assertEquals(2, paths.size());
     }

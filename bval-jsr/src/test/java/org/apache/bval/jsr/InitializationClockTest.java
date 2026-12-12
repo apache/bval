@@ -35,6 +35,7 @@ import jakarta.validation.ConstraintValidator;
 import jakarta.validation.ConstraintValidatorContext;
 import jakarta.validation.ConstraintValidatorInitializationContext;
 import jakarta.validation.Payload;
+import jakarta.validation.Validation;
 import jakarta.validation.ValidationException;
 import jakarta.validation.Validator;
 import jakarta.validation.ValidatorContext;
@@ -94,6 +95,17 @@ public class InitializationClockTest extends ValidationTestBase {
         assertSame(contexts.get(0), contexts.get(1));
         assertSame(expected, contexts.get(0).getClockProvider());
         return contexts.get(0);
+    }
+
+    @Test
+    public void customClockDoesNotPopulateTheSharedCache() {
+        try (var isolatedFactory = Validation.buildDefaultValidatorFactory()) {
+            final ClockProvider clock = Clock::systemUTC;
+            final Validator custom = isolatedFactory.usingContext().clockProvider(clock).getValidator();
+            final ConstraintValidatorInitializationContext local = checkContext(custom, clock);
+            checkContext(isolatedFactory.getValidator(), isolatedFactory.getClockProvider());
+            assertSame(local, checkContext(custom, clock));
+        }
     }
 
     @Test

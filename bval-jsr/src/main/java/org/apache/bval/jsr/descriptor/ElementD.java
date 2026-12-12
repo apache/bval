@@ -22,6 +22,7 @@ import java.lang.annotation.ElementType;
 import java.lang.reflect.AnnotatedElement;
 import java.lang.reflect.Type;
 import java.lang.reflect.TypeVariable;
+import java.util.Collections;
 import java.util.Map;
 import java.util.Set;
 
@@ -72,11 +73,6 @@ public abstract class ElementD<E extends AnnotatedElement, R extends MetadataRea
         public final GroupStrategy getGroupStrategy() {
             return getBean().getGroupStrategy();
         }
-
-        @Override
-        public final GroupStrategy getLocalGroupStrategy(GroupStrategy groups) {
-            return getBean().getLocalGroupStrategy(groups);
-        }
     }
 
     private static final ConstraintD<?>[] NO_CONSTRAINTS = {};
@@ -113,7 +109,7 @@ public abstract class ElementD<E extends AnnotatedElement, R extends MetadataRea
         this.meta = reader.meta;
         this.genericType = reader.meta.getType();
         this.constraints = reader.getConstraints();
-        this.constraintsByGroups = constraints.isEmpty() ? null : new GroupStrategyMap<>();
+        this.constraintsByGroups = constraints.isEmpty() ? null : new GroupStrategyMap<>(this::matchingConstraints);
         this.groupsComputer = reader.getValidatorFactory().getGroupsComputer();
     }
 
@@ -136,16 +132,12 @@ public abstract class ElementD<E extends AnnotatedElement, R extends MetadataRea
      * @return {@link ConstraintD} array, possibly empty
      */
     public ConstraintD<?>[] getConstraintsFor(GroupStrategy groups) {
-        if (constraintsByGroups == null) {
-            return NO_CONSTRAINTS;
-        }
-        final ConstraintD<?>[] cached = constraintsByGroups.get(groups);
-        if (cached != null) {
-            return cached;
-        }
+        return constraintsByGroups == null ? NO_CONSTRAINTS : constraintsByGroups.get(groups);
+    }
+
+    private ConstraintD<?>[] matchingConstraints(GroupStrategy groups) {
         final Set<Group> targetGroups = groups.getGroups();
-        return constraintsByGroups.putIfAbsent(groups,
-            constraints.stream().filter(c -> matchesGroups(c, targetGroups)).toArray(ConstraintD<?>[]::new));
+        return constraints.stream().filter(c -> matchesGroups(c, targetGroups)).toArray(ConstraintD<?>[]::new);
     }
 
     @Override
@@ -176,7 +168,12 @@ public abstract class ElementD<E extends AnnotatedElement, R extends MetadataRea
      * @param groups
      * @return {@link GroupStrategy}
      */
-    public abstract GroupStrategy getLocalGroupStrategy(GroupStrategy groups);
+    public final GroupStrategy getLocalGroupStrategy(GroupStrategy groups) {
+        if (groups instanceof Group) {
+            return Group.DEFAULT.equals(groups) ? getGroupStrategy() : groups;
+        }
+        return GroupStrategy.redefining(groups, Collections.singletonMap(Group.DEFAULT, getGroupStrategy()));
+    }
 
     @Override
     public String toString() {

@@ -19,63 +19,45 @@
 package org.apache.bval.jsr.descriptor;
 
 import java.util.Arrays;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentMap;
+import java.util.function.Function;
 
 import org.apache.bval.jsr.groups.GroupStrategy;
 
 /**
- * Thread-safe cache of values computed per {@link GroupStrategy}. Validation passes the same few strategy instances
- * over and over, so lookups first scan a small array of recently seen instances by identity and only then fall back
- * to an equality-keyed map.
- *
- * @param <V> value type
+ * Cache a few common strategies per descriptor without retaining every combination of requested groups.
+ * Published arrays are never mutated. Concurrent misses can lose an entry, which only costs a recomputation.
  */
 final class GroupStrategyMap<V> {
-    private static final int MAX_IDENTITY_ENTRIES = 8;
-    private static final Object[] NO_ENTRIES = {};
+    private static final int MAX_ENTRIES = 8;
+    private static final Object[] EMPTY = {};
 
-    private final ConcurrentMap<GroupStrategy, V> byEquality = new ConcurrentHashMap<>();
-    /** Alternating key, value pairs; replaced wholesale, so readers always see a consistent array. */
-    private volatile Object[] byIdentity = NO_ENTRIES;
+    private final Function<GroupStrategy, V> compute;
+    /** Alternating strategy and result pairs. */
+    private volatile Object[] entries = EMPTY;
 
-    /**
-     * @return the value for {@code key}, or {@code null} if none has been stored yet
-     */
+    GroupStrategyMap(Function<GroupStrategy, V> compute) {
+        this.compute = compute;
+    }
+
     @SuppressWarnings("unchecked")
-    V get(GroupStrategy key) {
-        final Object[] entries = byIdentity;
-        for (int i = 0; i < entries.length; i += 2) {
-            if (entries[i] == key) {
-                return (V) entries[i + 1];
+    V get(GroupStrategy groups) {
+        final Object[] snapshot = entries;
+        for (int i = 0; i < snapshot.length; i += 2) {
+            if (snapshot[i] == groups || groups.equals(snapshot[i])) {
+                return (V) snapshot[i + 1];
             }
         }
-        final V value = byEquality.get(key);
-        if (value != null) {
-            rememberIdentity(entries, key, value);
-        }
-        return value;
+        return compute(groups, snapshot);
     }
 
-    /**
-     * Store {@code value} for {@code key} unless a value is already present.
-     *
-     * @return the value now stored for {@code key}
-     */
-    V putIfAbsent(GroupStrategy key, V value) {
-        final V previous = byEquality.putIfAbsent(key, value);
-        final V result = previous == null ? value : previous;
-        rememberIdentity(byIdentity, key, result);
+    private V compute(GroupStrategy groups, Object[] snapshot) {
+        final V result = compute.apply(groups);
+        if (snapshot.length < 2 * MAX_ENTRIES) {
+            final Object[] copy = Arrays.copyOf(snapshot, snapshot.length + 2);
+            copy[snapshot.length] = groups;
+            copy[snapshot.length + 1] = result;
+            entries = copy;
+        }
         return result;
-    }
-
-    private void rememberIdentity(Object[] entries, GroupStrategy key, V value) {
-        if (entries.length < 2 * MAX_IDENTITY_ENTRIES) {
-            // racing updates may drop an entry, which only costs a later equality lookup
-            final Object[] grown = Arrays.copyOf(entries, entries.length + 2);
-            grown[entries.length] = key;
-            grown[entries.length + 1] = value;
-            byIdentity = grown;
-        }
     }
 }

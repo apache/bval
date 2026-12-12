@@ -57,15 +57,7 @@ public class BeanD<T> extends ElementD<Class<T>, MetadataReader.ForBean<T>> impl
 
     /** Leaf (non-composed) delegates of {@link #properties}. */
     private final PropertyD<?>[] leafProperties;
-    /**
-     * Requested group strategy to the strategy with {@link Group#DEFAULT} redefined as this bean's default group
-     * sequence; {@link #UNCHANGED} when the redefinition is a no-op.
-     */
-    private final GroupStrategyMap<GroupStrategy> localGroupStrategies = new GroupStrategyMap<>();
-    private final GroupStrategyMap<PropertyD<?>[]> propertiesByGroups = new GroupStrategyMap<>();
-    private final GroupStrategyMap<GroupPlan> plans = new GroupStrategyMap<>();
-
-    private static final GroupStrategy UNCHANGED = GroupStrategy.simple(Collections.emptySet());
+    private final GroupStrategyMap<GroupPlan> plans = new GroupStrategyMap<>(this::createPlan);
 
     BeanD(MetadataReader.ForBean<T> reader) {
         super(reader);
@@ -162,24 +154,6 @@ public class BeanD<T> extends ElementD<Class<T>, MetadataReader.ForBean<T>> impl
     }
 
     /**
-     * Get {@code groups} with {@link Group#DEFAULT} redefined as this bean's default group sequence. Returns
-     * {@code groups} itself (same instance) when no redefinition applies.
-     *
-     * @param groups
-     * @return {@link GroupStrategy}
-     */
-    @Override
-    public GroupStrategy getLocalGroupStrategy(GroupStrategy groups) {
-        GroupStrategy result = localGroupStrategies.get(groups);
-        if (result == null) {
-            final GroupStrategy computed =
-                GroupStrategy.redefining(groups, Collections.singletonMap(Group.DEFAULT, groupStrategy));
-            result = localGroupStrategies.putIfAbsent(groups, computed == groups ? UNCHANGED : computed);
-        }
-        return result == UNCHANGED ? groups : result;
-    }
-
-    /**
      * What validating this bean for a requested group strategy involves.
      */
     public static final class GroupPlan {
@@ -215,28 +189,12 @@ public class BeanD<T> extends ElementD<Class<T>, MetadataReader.ForBean<T>> impl
      * @return {@link GroupPlan}
      */
     public GroupPlan getPlan(GroupStrategy groups) {
-        final GroupPlan cached = plans.get(groups);
-        if (cached != null) {
-            return cached;
-        }
-        final GroupStrategy local = getLocalGroupStrategy(groups);
-        return plans.putIfAbsent(groups, new GroupPlan(local == groups ? null : local, getPropertiesFor(local)));
+        return plans.get(groups);
     }
 
-    /**
-     * Get the leaf constrained properties that need a validation frame for {@code groups}: those with constraints
-     * applying to any of its groups, with constrained container element types, or that are cascaded. The result is
-     * cached and must not be modified.
-     *
-     * @param groups
-     * @return {@link PropertyD} array, possibly empty
-     */
-    private PropertyD<?>[] getPropertiesFor(GroupStrategy groups) {
-        final PropertyD<?>[] cached = propertiesByGroups.get(groups);
-        if (cached != null) {
-            return cached;
-        }
-        final Set<Group> targetGroups = groups.getGroups();
+    private GroupPlan createPlan(GroupStrategy groups) {
+        final GroupStrategy local = getLocalGroupStrategy(groups);
+        final Set<Group> targetGroups = local.getGroups();
         final List<PropertyD<?>> relevant = new ArrayList<>(leafProperties.length);
         for (PropertyD<?> p : leafProperties) {
             if (p.isCascadedDeep() || !p.getConstrainedContainerElementTypes().isEmpty()
@@ -245,7 +203,7 @@ public class BeanD<T> extends ElementD<Class<T>, MetadataReader.ForBean<T>> impl
                 relevant.add(p);
             }
         }
-        return propertiesByGroups.putIfAbsent(groups, relevant.toArray(new PropertyD<?>[0]));
+        return new GroupPlan(local == groups ? null : local, relevant.toArray(new PropertyD<?>[0]));
     }
 
     public final Type getGenericType() {

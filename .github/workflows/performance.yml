@@ -23,7 +23,7 @@ on:
 permissions:
   contents: read
 
-# Cancel outdated PR runs and queue all other work on one runner at a time.
+# Cancel superseded runs for the same PR. Independent runs can overlap.
 concurrency:
   group: performance-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -33,9 +33,6 @@ jobs:
     # Keep benchmark failures separate from the Java build result.
     continue-on-error: true
     runs-on: ubuntu-latest
-    concurrency:
-      group: bval-performance-runner
-      queue: max
     env:
       HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:

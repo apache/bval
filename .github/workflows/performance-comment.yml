@@ -39,9 +39,6 @@ jobs:
       pull-requests: write
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    concurrency: &runner
-      group: bval-performance-runner
-      queue: max
     steps: &publish
       - uses: actions/checkout@v7
         with:
@@ -120,5 +117,4 @@ jobs:
       contents: write
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    concurrency: *runner
     steps: *publish

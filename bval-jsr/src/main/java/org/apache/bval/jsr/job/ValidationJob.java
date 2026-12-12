@@ -200,7 +200,7 @@ public abstract class ValidationJob<T> {
             // Fast path: the validator is cached after first use, so avoid building the (capturing) supplier
             // lambda and going through computeIfAbsent on the common cache-hit path.
             final ConstraintValidator existing =
-                    validatorContext.getConstraintsCache().getValidators().get(constraint);
+                    validatorContext.getCachedConstraintValidator(constraint);
             if (existing != null) {
                 return existing;
             }

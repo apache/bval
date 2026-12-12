@@ -18,12 +18,14 @@
  */
 package org.apache.bval.jsr;
 
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.function.Supplier;
 
 import jakarta.validation.ClockProvider;
 import jakarta.validation.ConstraintValidator;
 import jakarta.validation.ConstraintValidatorFactory;
+import jakarta.validation.ConstraintValidatorInitializationContext;
 import jakarta.validation.MessageInterpolator;
 import jakarta.validation.ParameterNameProvider;
 import jakarta.validation.TraversableResolver;
@@ -53,6 +55,19 @@ public class ApacheFactoryContext implements ValidatorContext {
     private ParameterNameProvider parameterNameProvider;
     private ConstraintValidatorFactory constraintValidatorFactory;
     private ClockProvider clockProvider;
+    private ConcurrentMap<ConstraintD<?>, ConstraintValidator<?, ?>> localValidators;
+    private InitializationContext initializationContext;
+
+    @FunctionalInterface
+    private interface InitializationContext extends ConstraintValidatorInitializationContext {
+        @Override
+        default <T> T unwrap(Class<T> type) {
+            if (type.isInstance(this)) {
+                return type.cast(this);
+            }
+            throw new ValidationException("Cannot unwrap initialization context to " + type.getName());
+        }
+    }
 
     /**
      * Create a new ApacheFactoryContext instance.
@@ -64,6 +79,7 @@ public class ApacheFactoryContext implements ValidatorContext {
      */
     public ApacheFactoryContext(ApacheValidatorFactory factory) {
         this.factory = factory;
+        initializationContext = factory::getClockProvider;
         valueExtractors = factory.getValueExtractors().createChild();
     }
 
@@ -118,6 +134,9 @@ public class ApacheFactoryContext implements ValidatorContext {
     @Override
     public ApacheFactoryContext clockProvider(ClockProvider clockProvider) {
         this.clockProvider = clockProvider;
+        // Validators in the shared cache must never retain a mutable ApacheFactoryContext.
+        initializationContext = clockProvider == null ? factory::getClockProvider : this::getClockProvider;
+        localValidators = clockProvider == null ? null : new ConcurrentHashMap<>();
         return this;
     }
 
@@ -192,18 +211,25 @@ public class ApacheFactoryContext implements ValidatorContext {
         return factory;
     }
 
+    private ConcurrentMap<ConstraintD<?>, ConstraintValidator<?, ?>> validators() {
+        return localValidators == null ? getConstraintsCache().getValidators() : localValidators;
+    }
+
+    public ConstraintValidator<?, ?> getCachedConstraintValidator(ConstraintD<?> constraint) {
+        return validators().get(constraint);
+    }
+
     /**
      * Create (if missing) and cache a {@link ConstraintValidator} for this constraint, and call
      * {@link ConstraintValidator#initialize} once. Per BV usage, a cached instance is reused; initialize is not
      * repeated on every {@code isValid} invocation.
      */
     public ConstraintValidator getOrComputeConstraintValidator(final ConstraintD<?> constraint, final Supplier<ConstraintValidator> computer) {
-        final ConcurrentMap<ConstraintD<?>, ConstraintValidator<?, ?>> constraintsCache = factory.getConstraintsCache().getValidators();
-        return constraintsCache.computeIfAbsent(constraint, c -> {
+        return validators().computeIfAbsent(constraint, c -> {
             final ConstraintValidator instance = computer.get();
             if (instance != null) {
                 try {
-                    instance.initialize(c.getAnnotation());
+                    instance.initialize(c, initializationContext);
                 } catch (ValidationException e) {
                     throw e;
                 } catch (Exception e) {

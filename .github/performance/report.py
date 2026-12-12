@@ -27,11 +27,24 @@ import sys
 TEMPLATE = Path(__file__).with_suffix(".md").read_text().split("-->", 1)[1].lstrip()
 
 
+def confidence(metric):
+    bounds = metric.get("scoreConfidence")
+    if (isinstance(bounds, list) and len(bounds) == 2
+            and all(isinstance(x, (int, float)) and math.isfinite(x) for x in bounds)
+            and bounds[0] <= metric["score"] <= bounds[1]):
+        return bounds
+
+
 def delta(value, reference):
-    if reference == 0:
+    if reference["score"] == 0:
         return "—"
-    change = round((value / reference - 1) * 100, 1)
-    return f"{change:+.1f}%" if change else "0.0%"
+    change = round((value["score"] / reference["score"] - 1) * 100, 1)
+    percent = f"{change:+.1f}%" if change else "0.0%"
+    a, b = confidence(value), confidence(reference)
+    if not a or not b:
+        return percent
+    overlap = a[0] <= b[1] and b[0] <= a[1]
+    return f"*{percent}*" if overlap else f"**{percent}**"
 
 
 def table(before, after, hv, unit):
@@ -39,8 +52,8 @@ def table(before, after, hv, unit):
             "| :--- | ---: | ---: | ---: | ---: | ---: |"]
     for name in sorted(before):
         old, new, other = before[name][unit], after[name][unit], hv[name][unit]
-        rows.append(f"| {name} | {old:,.1f} | {new:,.1f} | {delta(new, old)} "
-                    f"| {other:,.1f} | {delta(new, other)} |")
+        rows.append(f"| {name} | {old['score']:,.1f} | {new['score']:,.1f} | {delta(new, old)} "
+                    f"| {other['score']:,.1f} | {delta(new, other)} |")
     return "\n".join(rows)
 
 
@@ -54,9 +67,9 @@ def measurements(entries, provider):
             raise ValueError("Invalid or duplicate scenario")
         gc = entry["secondaryMetrics"]
         metrics = entry["primaryMetric"], gc["gc.alloc.rate.norm"], gc["gc.alloc.rate"]
-        rows[name] = {m["scoreUnit"]: m["score"] for m in metrics}
-        if not all(math.isfinite(value) and value >= 0 for value in rows[name].values()):
+        if not all(math.isfinite(m["score"]) and m["score"] >= 0 for m in metrics):
             raise ValueError("Invalid JMH score")
+        rows[name] = {m["scoreUnit"]: m for m in metrics}
     return rows
 
 

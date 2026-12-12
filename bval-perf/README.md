@@ -36,6 +36,12 @@ for **New vs base** and Hibernate Validator for **New vs HV**. Higher throughput
 and fewer bytes per validation are better. Faster validation can increase
 allocation per second. Small differences can come from runner noise.
 
+Both delta columns use each metric's JMH `scoreConfidence` bounds. Deltas
+appear in *italics* when the intervals overlap or touch, in **bold** when
+they are separate and in plain text when either interval is unavailable.
+This is a visual guide. Interval overlap alone cannot establish whether a
+change is statistically significant.
+
 To preview the comment, extract the workflow's JMH artifact into `results/`
 and run `python3 .github/performance/report.py results`. Add an output
 directory as the second argument to write one Markdown file per commit.

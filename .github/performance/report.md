@@ -19,7 +19,9 @@
 
 Base `{base:.8}` → New `{head:.8}` · Hibernate Validator (HV) {version} · JDK {jdk}
 
-**New vs HV** shows how far new BVal is above or below Hibernate Validator, using HV as the baseline. Small differences may be runner noise.
+**New vs HV** compares new BVal with Hibernate Validator, using HV as the baseline.
+
+*Italic deltas* mean the JMH confidence intervals overlap. **Bold deltas** mean they are separate. Plain deltas mean an interval is unavailable.
 
 ### Throughput (ops/s, higher is better)
 

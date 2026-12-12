@@ -18,8 +18,11 @@
 
 # BVal performance comparisons
 
-The [workflow](../.github/workflows/performance.yml) runs six JMH scenarios on
-one JDK 21 runner. PRs compare the merge base with the PR head. Pushes to
+[BVal CI](../.github/workflows/bval-ci.yml) calls the [performance workflow](../.github/workflows/performance.yml)
+after the JDK 17, 21 and 25 builds all pass. It runs six JMH scenarios on one
+JDK 21 runner. Benchmark failures do not fail CI. Manual CI runs skip benchmarks.
+
+PRs compare the merge base with the PR head. Pushes to
 `master` and `bval-*` compare each new first-parent commit with its parent.
 New branches and force pushes without an ancestor baseline compare the tip
 with its parent. Documentation-only changes, Dependabot PRs and Dependabot

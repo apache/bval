@@ -18,11 +18,7 @@
 
 name: BVal performance
 on:
-  push:
-    branches: [master, 'bval-*']
-    paths-ignore: ['**.md', '**.adoc', '**.txt']
-  pull_request:
-    paths-ignore: ['**.md', '**.adoc', '**.txt']
+  workflow_call:
 
 permissions:
   contents: read
@@ -34,7 +30,8 @@ concurrency:
 
 jobs:
   benchmark:
-    if: github.event.deleted != true && github.event.pull_request.user.login != 'dependabot[bot]'
+    # Keep benchmark failures separate from the Java build result.
+    continue-on-error: true
     runs-on: ubuntu-latest
     concurrency:
       group: bval-performance-runner
@@ -73,7 +70,9 @@ jobs:
               echo "$sha"
             done < commits > results/candidates
           fi
-          if [[ -s results/candidates ]]; then
+          # Documentation-only changes still run the Java build matrix.
+          base=$(head -1 results/revisions)
+          if [[ -s results/candidates ]] && ! git diff --quiet "$base" "$HEAD_SHA" -- . ':!*.md' ':!*.adoc' ':!*.txt'; then
             echo "benchmark=true" >> "$GITHUB_OUTPUT"
           fi
 

@@ -20,7 +20,7 @@ name: BVal performance comments
 
 on:
   workflow_run:
-    workflows: ['BVal performance']
+    workflows: ['BVal CI']
     types: [completed]
 
 # Only trusted default-branch code runs with write permissions. Forks can
@@ -31,7 +31,7 @@ jobs:
   pull-request:
     if: >-
       github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.path == '.github/workflows/performance.yml' &&
+      github.event.workflow_run.path == '.github/workflows/bval-ci.yml' &&
       github.event.workflow_run.event == 'pull_request'
     permissions:
       actions: read
@@ -51,7 +51,7 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
-          # A Dependabot-only run has no artifact.
+          # CI runs that skip benchmarks have no performance artifact.
           pattern: jmh-results-${{ github.event.workflow_run.run_attempt }}
           merge-multiple: true
           path: ${{ runner.temp }}/results
@@ -113,7 +113,7 @@ jobs:
   commit:
     if: >-
       github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.path == '.github/workflows/performance.yml' &&
+      github.event.workflow_run.path == '.github/workflows/bval-ci.yml' &&
       github.event.workflow_run.event == 'push'
     permissions:
       actions: read

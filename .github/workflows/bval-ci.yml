@@ -52,3 +52,11 @@ jobs:
           cache: 'maven'
       - name: Build with Maven
         run: mvn clean install
+
+  performance:
+    needs: build
+    if: >-
+      github.event_name != 'workflow_dispatch' &&
+      github.event.deleted != true &&
+      github.event.pull_request.user.login != 'dependabot[bot]'
+    uses: ./.github/workflows/performance.yml

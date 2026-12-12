@@ -25,6 +25,7 @@ import static org.junit.Assert.assertTrue;
 import java.lang.annotation.Documented;
 import java.lang.annotation.Retention;
 import java.lang.annotation.Target;
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -49,6 +50,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 
+import org.apache.bval.jsr.parameter.DefaultParameterNameProvider;
 import org.junit.Test;
 
 /**
@@ -96,6 +98,30 @@ public class PathSharingRegressionTest extends ValidationTestBase {
     }
 
     // ---- container-element paths (copy-on-write / lazy path core risk) ------
+
+    public static class Service {
+        public void submit(Map<String, List<@Valid Item>> items) {
+        }
+    }
+
+    @Test
+    public void nestedParameterPathsUseTheCurrentNameProvider() throws NoSuchMethodException {
+        final Method submit = Service.class.getMethod("submit", Map.class);
+        final Object[] args = { Map.of("a", List.of(new Item("ok"), new Item(""))) };
+        final Service service = new Service();
+        final var custom = factory.usingContext().parameterNameProvider(new DefaultParameterNameProvider() {
+            @Override
+            public List<String> getParameterNames(Method method) {
+                return submit.equals(method) ? List.of("orders") : super.getParameterNames(method);
+            }
+        }).getValidator();
+        final String original = factory.getParameterNameProvider().getParameterNames(submit).get(0);
+        for (var current : List.of(validator, custom, validator)) {
+            final String name = current == custom ? "orders" : original;
+            assertEquals(Set.of("submit." + name + "[a].<map value>[1].code"),
+                pathsOf(current.forExecutables().validateParameters(service, submit, args)));
+        }
+    }
 
     @Test
     public void listElementPathsAreDistinctAndCorrect() {

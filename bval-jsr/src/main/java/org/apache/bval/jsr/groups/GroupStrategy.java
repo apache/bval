@@ -21,6 +21,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -79,12 +80,14 @@ public interface GroupStrategy {
     }
 
     public static class Composite implements GroupStrategy {
-        private final Set<? extends GroupStrategy> components;
+        private final Collection<? extends GroupStrategy> components;
         protected final boolean ordered;
         private int hashCode;
 
         public Composite(Collection<? extends GroupStrategy> components, boolean ordered) {
-            this.components = new LinkedHashSet<>(components);
+            // Sequence order must participate in equality and hashing when strategies key cached plans.
+            final Set<? extends GroupStrategy> distinct = new LinkedHashSet<>(components);
+            this.components = ordered ? List.copyOf(distinct) : distinct;
             this.ordered = ordered;
         }
 
@@ -97,10 +100,10 @@ public interface GroupStrategy {
         @Override
         public GroupStrategy redefining(Map<Group, ? extends GroupStrategy> redefinitions) {
             if (!components.isEmpty()) {
-                final Set<GroupStrategy> redef =
-                    components.stream().map(cmp -> cmp.redefining(redefinitions)).collect(Collectors.toSet());
-                if (!redef.equals(components)) {
-                    return new Composite(redef, ordered);
+                final Composite redef =
+                    new Composite(components.stream().map(cmp -> cmp.redefining(redefinitions)).toList(), ordered);
+                if (!redef.components.equals(components)) {
+                    return redef;
                 }
             }
             return this;

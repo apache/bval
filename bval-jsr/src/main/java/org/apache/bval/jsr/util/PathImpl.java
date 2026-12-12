@@ -164,7 +164,8 @@ public class PathImpl implements Path, Serializable {
         return n != null && n.getName() == null && (n.isInIterable() || n.getContainerClass() != null);
     }
 
-    private final ArrayList<NodeImpl> nodeList;
+    // Serialized paths from previous versions store a LinkedList.
+    private final List<NodeImpl> nodeList;
 
     // Copy-on-write for the leaf node. copy() of another PathImpl shares node references instead of deep-copying
     // (nodes are effectively immutable once they are interior; only the current leaf is ever mutated in place).

@@ -87,8 +87,6 @@ public class DefaultMessageInterpolator implements MessageInterpolator {
     private final ConcurrentMap<ComputedMessageKey, String> interpolatedMessages = new ConcurrentHashMap<>();
     private final ConcurrentMap<Class<?>, Method> toStringMethods = new ConcurrentHashMap<>();
     private final ConcurrentMap<MessageWithParamsKey, String> interpolations = new ConcurrentHashMap<>();
-    /** Fully interpolated messages that involve no EL evaluation and so do not depend on the validated value. */
-    private final ConcurrentMap<FinalMessageKey, String> finalMessages = new ConcurrentHashMap<>();
 
     private final MessageEvaluator evaluator;
 
@@ -136,28 +134,15 @@ public class DefaultMessageInterpolator implements MessageInterpolator {
     /** {@inheritDoc} */
     @Override
     public String interpolate(final String message, final Context context, final Locale locale) {
-        final Map<String, Object> annotationParameters = context.getConstraintDescriptor().getAttributes();
-        final FinalMessageKey finalKey = new FinalMessageKey(locale, message, annotationParameters);
-        final String cached = finalMessages.get(finalKey);
-        if (cached != null) {
-            return cached;
-        }
         if (!message.contains("{")) {
             return resolveEscapeSequences(message);
         }
 
-        String resolvedMessage = getSharedInterpolatedMessage(message, locale);
+        final Map<String, Object> annotationParameters = context.getConstraintDescriptor().getAttributes();
+        String resolvedMessage = resolveParameters(message, locale, annotationParameters);
 
-        // resolve annotation attributes (step 4)
-        resolvedMessage = replaceAnnotationAttributes(resolvedMessage, annotationParameters);
-
-        // EL handling; the evaluator leaves messages without "${" untouched
-        if (!resolvedMessage.contains("${")) {
-            final String result = resolveEscapeSequences(resolvedMessage);
-            finalMessages.putIfAbsent(finalKey, result);
-            return result;
-        }
-        if (evaluateExpressionLanguage(message, context)) {
+        // Only immediate expressions trigger EL evaluation. Standalone deferred expressions (#{...}) stay literal.
+        if (resolvedMessage.contains("${") && evaluateExpressionLanguage(message, context)) {
             resolvedMessage = evaluator.interpolate(resolvedMessage, annotationParameters, context.getValidatedValue());
         }
         return resolveEscapeSequences(resolvedMessage);
@@ -288,10 +273,12 @@ public class DefaultMessageInterpolator implements MessageInterpolator {
         return sb.toString();
     }
 
-    private String replaceAnnotationAttributes(final String message, final Map<String, Object> annotationParameters) {
-        final MessageWithParamsKey key = new MessageWithParamsKey(message, annotationParameters);
+    private String resolveParameters(final String template, final Locale locale,
+        final Map<String, Object> annotationParameters) {
+        final MessageWithParamsKey key = new MessageWithParamsKey(template, locale, annotationParameters);
         String result = interpolations.get(key);
         if (result == null) {
+            final String message = getSharedInterpolatedMessage(template, locale);
             final Matcher matcher = MESSAGE_PARAMETER.matcher(message);
             if (!matcher.find()) {
                 result = message;
@@ -335,7 +322,6 @@ public class DefaultMessageInterpolator implements MessageInterpolator {
     public void clearCache() {
         interpolatedMessages.clear();
         interpolations.clear();
-        finalMessages.clear();
     }
 
     private Method getToStringMethod(final Object variable) {
@@ -406,18 +392,19 @@ public class DefaultMessageInterpolator implements MessageInterpolator {
     }
 
     /**
-     * Keys the parameter map by identity, like {@link MessageWithParamsKey}.
+     * Keys the parameter map by identity: a constraint descriptor hands out the same attribute map instance on every
+     * call, so this avoids hashing and comparing the whole map for each interpolation.
      */
-    private static class FinalMessageKey {
-        private final Locale locale;
+    private static class MessageWithParamsKey {
         private final String message;
+        private final Locale locale;
         private final Map<String, Object> annotationParameters;
         private final int hash;
 
-        private FinalMessageKey(final Locale locale, final String message,
+        private MessageWithParamsKey(final String message, final Locale locale,
             final Map<String, Object> annotationParameters) {
-            this.locale = locale;
             this.message = message;
+            this.locale = locale;
             this.annotationParameters = annotationParameters;
             this.hash = 31 * (31 * locale.hashCode() + message.hashCode()) + System.identityHashCode(annotationParameters);
         }
@@ -430,42 +417,9 @@ public class DefaultMessageInterpolator implements MessageInterpolator {
             if (o == null || getClass() != o.getClass()) {
                 return false;
             }
-            final FinalMessageKey that = (FinalMessageKey) o;
-            return annotationParameters == that.annotationParameters && message.equals(that.message)
-                && locale.equals(that.locale);
-        }
-
-        @Override
-        public int hashCode() {
-            return hash;
-        }
-    }
-
-    /**
-     * Keys the parameter map by identity: a constraint descriptor hands out the same attribute map instance on every
-     * call, so this avoids hashing and comparing the whole map for each interpolation.
-     */
-    private static class MessageWithParamsKey {
-        private final String message;
-        private final Map<String, Object> annotationParameters;
-        private final int hash;
-
-        private MessageWithParamsKey(final String message, final Map<String, Object> annotationParameters) {
-            this.message = message;
-            this.annotationParameters = annotationParameters;
-            this.hash = 31 * message.hashCode() + System.identityHashCode(annotationParameters);
-        }
-
-        @Override
-        public boolean equals(final Object o) {
-            if (this == o) {
-                return true;
-            }
-            if (o == null || getClass() != o.getClass()) {
-                return false;
-            }
             final MessageWithParamsKey that = MessageWithParamsKey.class.cast(o);
-            return annotationParameters == that.annotationParameters && message.equals(that.message);
+            return annotationParameters == that.annotationParameters && locale.equals(that.locale)
+                && message.equals(that.message);
         }
 
         @Override

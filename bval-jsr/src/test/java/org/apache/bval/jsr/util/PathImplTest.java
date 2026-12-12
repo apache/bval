@@ -25,8 +25,10 @@ import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
+import java.io.ObjectStreamClass;
 import java.util.Collections;
 import java.util.Iterator;
+import java.util.LinkedList;
 
 import jakarta.validation.Path;
 import jakarta.validation.ValidationException;
@@ -40,6 +42,12 @@ import org.junit.Test;
  * @since <pre>10/01/2009</pre>
  */
 public class PathImplTest {
+    @Test
+    public void serializedNodeListAcceptsLegacyPaths() {
+        final ObjectStreamClass descriptor = ObjectStreamClass.lookup(PathImpl.class);
+        assertTrue(descriptor.getField("nodeList").getType().isAssignableFrom(LinkedList.class));
+    }
+
     @Test
     public void testParsing() {
         String property = "order[3].deliveryAddress.addressline[1]";

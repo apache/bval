@@ -55,11 +55,6 @@ public abstract class NodeImpl implements Path.Node, Serializable {
         nullsFirst(comparing(Node::getName, nullsFirst(naturalOrder())).thenComparing(NodeImpl::compareIterability)
             .thenComparing(NodeImpl::compareSpecificNodeInfo));
 
-    private static final Comparator<Path.Node> NODE_EQUALITY_COMPARATOR =
-        nullsFirst(comparing(Node::getName, nullsFirst(naturalOrder()))
-            .thenComparing((o1, o2) -> NodeImpl.compareIterability(o1, o2, false))
-            .thenComparing(NodeImpl::compareSpecificNodeInfo));
-
     private static final Comparator<Class<?>> CLASS_COMPARATOR = Comparator.nullsFirst(
         Comparator.<Class<?>, Boolean> comparing(Class::isPrimitive).reversed().thenComparing(Class::getName));
 
@@ -164,11 +159,6 @@ public abstract class NodeImpl implements Path.Node, Serializable {
     }
 
     private static int compareIterability(Node quid, Node quo) {
-        final boolean strict = true;
-        return compareIterability(quid, quo, strict);
-    }
-
-    private static int compareIterability(Node quid, Node quo, boolean strict) {
         if (quid.isInIterable()) {
             if (quo.isInIterable()) {
                 if (quid.getKey() != null) {
@@ -178,12 +168,8 @@ public abstract class NodeImpl implements Path.Node, Serializable {
                     return -1;
                 }
                 if (quid.getIndex() == null) {
-                    if (strict) {
-                        // this method cannot consistently order iterables without key or index; the first argument is
-                        // always assumed to be less:
-                        return -1;
-                    }
-                    return quo.getIndex() == null ? 0 : -1;
+                    // Iterables without a key or index cannot be ordered. Treat the first argument as less.
+                    return -1;
                 }
                 return quo.getIndex() == null ? 1 : quid.getIndex().compareTo(quo.getIndex());
             }
@@ -375,7 +361,10 @@ public abstract class NodeImpl implements Path.Node, Serializable {
         if (o == null || !getClass().equals(o.getClass())) {
             return false;
         }
-        return NODE_EQUALITY_COMPARATOR.compare(this, (NodeImpl) o) == 0;
+        final NodeImpl other = (NodeImpl) o;
+        // The ordering comparator can give distinct map keys the same position based on their string form.
+        return inIterable == other.inIterable && Objects.equals(name, other.name) && Objects.equals(index, other.index)
+            && Objects.equals(key, other.key) && compareSpecificNodeInfo(this, other) == 0;
     }
 
     /**

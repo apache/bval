@@ -135,7 +135,7 @@ public class ConstraintValidatorContextImpl<T> implements ConstraintValidatorCon
 
     private final ValidationJob<T>.Frame<?> frame;
     private final ConstraintD<?> constraint;
-    // typically holds a single violation; a list with a containment check keeps set semantics cheaply
+    // ValidationJob collects the final results in a set. Avoid scanning this list for each custom violation.
     private List<ConstraintViolation<T>> violations;
     private boolean defaultConstraintViolationDisabled;
 
@@ -203,11 +203,7 @@ public class ConstraintValidatorContextImpl<T> implements ConstraintValidatorCon
         if (violations == null) {
             violations = new ArrayList<>(2);
         }
-        final ConstraintViolation<T> violation =
-            ((ValidationJob) frame.getJob()).createViolation(messageTemplate, this, propertyPath);
-        if (!violations.contains(violation)) {
-            violations.add(violation);
-        }
+        violations.add(((ValidationJob) frame.getJob()).createViolation(messageTemplate, this, propertyPath));
     }
 
     @Override

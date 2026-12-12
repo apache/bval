@@ -211,12 +211,9 @@ public class ApacheFactoryContext implements ValidatorContext {
         return factory;
     }
 
-    private ConcurrentMap<ConstraintD<?>, ConstraintValidator<?, ?>> validators() {
-        return localValidators == null ? getConstraintsCache().getValidators() : localValidators;
-    }
-
     public ConstraintValidator<?, ?> getCachedConstraintValidator(ConstraintD<?> constraint) {
-        return validators().get(constraint);
+        // Descriptors are shared across contexts, so their memo is only valid for the factory clock.
+        return localValidators == null ? constraint.getValidator() : localValidators.get(constraint);
     }
 
     /**
@@ -225,7 +222,10 @@ public class ApacheFactoryContext implements ValidatorContext {
      * repeated on every {@code isValid} invocation.
      */
     public ConstraintValidator getOrComputeConstraintValidator(final ConstraintD<?> constraint, final Supplier<ConstraintValidator> computer) {
-        return validators().computeIfAbsent(constraint, c -> {
+        final boolean shared = localValidators == null;
+        final ConcurrentMap<ConstraintD<?>, ConstraintValidator<?, ?>> validators =
+            shared ? getConstraintsCache().getValidators() : localValidators;
+        final ConstraintValidator<?, ?> validator = validators.computeIfAbsent(constraint, c -> {
             final ConstraintValidator instance = computer.get();
             if (instance != null) {
                 try {
@@ -238,5 +238,9 @@ public class ApacheFactoryContext implements ValidatorContext {
             }
             return instance;
         });
+        if (shared) {
+            constraint.setValidator(validator);
+        }
+        return validator;
     }
 }

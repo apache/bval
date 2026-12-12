@@ -1,0 +1,124 @@
+#
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+#
+
+name: BVal performance comments
+
+on:
+  workflow_run:
+    workflows: ['BVal performance']
+    types: [completed]
+
+# Only trusted default-branch code runs with write permissions. Forks can
+# supply measurement data, never a script or Markdown to publish verbatim.
+permissions: {}
+
+jobs:
+  pull-request:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.path == '.github/workflows/performance.yml' &&
+      github.event.workflow_run.event == 'pull_request'
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency: &runner
+      group: bval-performance-runner
+      queue: max
+    steps: &publish
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/performance
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v8
+        with:
+          # A Dependabot-only run has no artifact.
+          pattern: jmh-results-${{ github.event.workflow_run.run_attempt }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/results
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+
+      - name: Render comments using the default branch's template
+        run: |
+          [[ -f "$RUNNER_TEMP/results/revisions" ]] || exit 0
+          python3 -I .github/performance/report.py "$RUNNER_TEMP/results" reports
+
+      - name: Post or update the performance comment with GitHub CLI
+        if: hashFiles('reports/*.md') != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event.workflow_run.event }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_REPO: ${{ github.event.workflow_run.head_repository.id }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+        run: |
+          repo="repos/$GITHUB_REPOSITORY"
+          results="$RUNNER_TEMP/results"
+          revisions="$results/revisions"
+          count=$(grep -c . "$revisions")
+
+          # Only edit our own performance report, even if other workflows also comment.
+          post_report() {
+            local sha=$1 target=$2 edits=$3 id
+            echo '<!-- apache-bval-performance -->' > comment.md
+            cat "reports/$sha.md" >> comment.md
+            printf '\n[Run and raw JMH results](%s)\n' "$RUN_URL" >> comment.md
+            id=$(gh api "$repo/$target" --paginate --jq '.[] | select(
+              .user.login == "github-actions[bot]" and (.body | startswith("<!-- apache-bval-performance -->"))
+            ) | .id' | sed -n '1p')
+            if [[ -n "$id" ]]; then
+              gh api "$repo/$edits/$id" -X PATCH -F body=@comment.md --silent
+            else
+              gh api "$repo/$target" -X POST -F body=@comment.md --silent
+            fi
+          }
+
+          if [[ "$EVENT" == pull_request ]]; then
+            pr=$(cat "$results/pr")
+            [[ "$pr" =~ ^[0-9]+$ && "$count" -eq 2 && "$(tail -1 "$revisions")" == "$HEAD_SHA" ]] || exit 1
+            current=$(gh api "$repo/pulls/$pr" --jq 'select(.state == "open") | "\(.head.repo.id):\(.head.ref):\(.head.sha)"')
+            [[ "$current" == "$HEAD_REPO:$HEAD_BRANCH:$HEAD_SHA" ]] || exit 0
+            post_report "$HEAD_SHA" "issues/$pr/comments" issues/comments
+          else
+            # Verify every target against Git history before posting any comments.
+            git rev-list --first-parent --reverse --max-count="$count" "$HEAD_SHA" | diff - "$revisions" || exit 1
+            tail -n +2 "$revisions" | while read -r sha; do
+              [[ -f "reports/$sha.md" ]] || continue
+              post_report "$sha" "commits/$sha/comments" comments
+            done
+          fi
+
+  commit:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.path == '.github/workflows/performance.yml' &&
+      github.event.workflow_run.event == 'push'
+    permissions:
+      actions: read
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency: *runner
+    steps: *publish

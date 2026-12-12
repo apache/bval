@@ -1,0 +1,130 @@
+#
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+#
+
+name: BVal performance
+on:
+  push:
+    branches: [master, 'bval-*']
+    paths-ignore: ['**.md', '**.adoc', '**.txt']
+  pull_request:
+    paths-ignore: ['**.md', '**.adoc', '**.txt']
+
+permissions:
+  contents: read
+
+# Cancel outdated PR runs and queue all other work on one runner at a time.
+concurrency:
+  group: performance-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  benchmark:
+    if: github.event.deleted != true && github.event.pull_request.user.login != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: bval-performance-runner
+      queue: max
+    env:
+      HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Select PR base and head, or each commit in the push
+        id: select
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          mkdir results
+          if [[ -n "$PR" ]]; then
+            echo "$PR" > results/pr
+            git merge-base "$BASE_SHA" "$HEAD_SHA" > results/revisions
+            echo "$HEAD_SHA" >> results/revisions
+            echo "$HEAD_SHA" > results/candidates
+          else
+            # Fall back to the tip's parent on new branches or force pushes.
+            git merge-base --is-ancestor "$BASE_SHA" "$HEAD_SHA" 2>/dev/null || BASE_SHA="$HEAD_SHA^"
+            git rev-list --reverse --first-parent "$BASE_SHA..$HEAD_SHA" > commits
+            git rev-parse "$(head -1 commits)^" > results/revisions
+            cat commits >> results/revisions
+            # Squashes retain the bot author. Merge commits can be authored by a maintainer.
+            while read -r sha; do
+              case "$(git show -s --format='%an:%s' "$sha")" in
+                'dependabot[bot]:'*|*':Merge pull request #'*' from apache/dependabot/'*) continue ;;
+              esac
+              echo "$sha"
+            done < commits > results/candidates
+          fi
+          if [[ -s results/candidates ]]; then
+            echo "benchmark=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-java@v6
+        if: steps.select.outputs.benchmark == 'true'
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Run JMH on BVal and the candidate's Hibernate Validator
+        if: steps.select.outputs.benchmark == 'true'
+        run: |
+          scenarios='mixedDrivers|executableParameters|cascadedList|containerElements|wideBeanValid|wideBeanInvalid'
+          benchmark() {
+            local sha=$1 providers=$2
+            # Use the same benchmarks with each revision's own dependencies.
+            build="$RUNNER_TEMP/$sha"
+            mkdir "$build"
+            git archive "$sha" -- . ':!bval-perf/src' | tar -xC "$build"
+            git archive "$HEAD_SHA" bval-perf/src | tar -xC "$build"
+            mvn -B -ntp -f "$build/pom.xml" -pl bval-perf -am -DskipTests package \
+              dependency:build-classpath -Dmdep.outputFile=target/classpath.txt
+
+            target="$build/bval-perf/target"
+            classpath=$(cat "$target/classpath.txt")
+            if [[ "$providers" == bval,hibernate ]]; then
+              tr ':' '\n' <<< "$classpath" | sed -n 's|.*/hibernate-validator-\([^/]*\)\.jar$|\1|p' > "results/$sha.hv"
+            fi
+            java -cp "$target/test-classes:$classpath" org.openjdk.jmh.Main "ScenarioBenchmark\.($scenarios)$" \
+              -p provider="$providers" -t 1 -tu s -jvmArgs '-Xms1g -Xmx1g' -foe true \
+              -prof gc -rf json -rff "results/$sha.json"
+          }
+
+          base=$(head -1 results/revisions)
+          tail -n +2 results/revisions | while read -r head; do
+            if grep -Fxq "$head" results/candidates; then
+              # A skipped commit can still be the parent of a human change.
+              [[ -f "results/$base.json" ]] || benchmark "$base" bval
+              benchmark "$head" bval,hibernate
+            fi
+            base=$head
+          done
+
+      - name: Render report
+        if: steps.select.outputs.benchmark == 'true'
+        run: python3 .github/performance/report.py results >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        if: steps.select.outputs.benchmark == 'true'
+        with:
+          name: jmh-results-${{ github.run_attempt }}
+          path: results
+          retention-days: 14

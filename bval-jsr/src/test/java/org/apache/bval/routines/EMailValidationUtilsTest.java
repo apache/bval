@@ -21,10 +21,18 @@ package org.apache.bval.routines;
 import static org.junit.Assert.assertEquals;
 
 import java.util.Random;
+import java.util.regex.Pattern;
 
 import org.junit.Test;
 
 public class EMailValidationUtilsTest {
+    // Keep the 3.x pattern as a reference for the default matcher.
+    private static final String ATOM = "[^\\x00-\\x1F\\(\\)\\<\\>\\@\\,\\;\\:\\\\\\\"\\.\\[\\]\\s]";
+    private static final String DOMAIN = "(" + ATOM + "+(\\." + ATOM + "+)*";
+    private static final String IP_DOMAIN = "\\[[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}\\]";
+    private static final Pattern LEGACY_EMAIL_PATTERN = Pattern.compile(
+        "^" + ATOM + "+(\\." + ATOM + "+)*@" + DOMAIN + "|" + IP_DOMAIN + ")$", Pattern.CASE_INSENSITIVE);
+
     private static final String[] TOKENS =
         { "ab", "x", ".", "@", "[", "]", "1", "12", "123", "1234", " ", "é", "\\", "\"", ";", "\n", "\u007f" };
 
@@ -47,7 +55,7 @@ public class EMailValidationUtilsTest {
     }
 
     private static void assertMatchesLikePattern(String candidate) {
-        assertEquals(candidate, EMailValidationUtils.isValid(candidate, EMailValidationUtils.DEFAULT_EMAIL_PATTERN),
+        assertEquals(candidate, EMailValidationUtils.isValid(candidate, LEGACY_EMAIL_PATTERN),
             EMailValidationUtils.isValid(candidate));
     }
 }

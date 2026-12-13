@@ -20,21 +20,9 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Description: holds the regexp to validate an email address<br>
- * User: roman.stumm<br>
- * Date: 17.06.2010<br>
- * Time: 10:40:59<br>
+ * Validates email addresses using the default rules or a caller-supplied pattern.
  */
 public class EMailValidationUtils {
-    private static String ATOM = "[^\\x00-\\x1F\\(\\)\\<\\>\\@\\,\\;\\:\\\\\\\"\\.\\[\\]\\s]";
-    private static String DOMAIN = "(" + ATOM + "+(\\." + ATOM + "+)*";
-    private static String IP_DOMAIN = "\\[[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}\\]";
-    public static final Pattern DEFAULT_EMAIL_PATTERN;
-
-    static {
-        DEFAULT_EMAIL_PATTERN = Pattern.compile("^" + ATOM + "+(\\." + ATOM + "+)*@" + DOMAIN + "|" + IP_DOMAIN + ")$",
-            Pattern.CASE_INSENSITIVE);
-    }
 
     /**
      * Learn whether a given object is a valid email address.
@@ -55,8 +43,7 @@ public class EMailValidationUtils {
     }
 
     /**
-     * Equivalent to {@code DEFAULT_EMAIL_PATTERN.matcher(seq).matches()} without the regular expression engine: one
-     * or more dot-separated runs of atom characters, {@code @}, then either such runs or a bracketed dotted quad.
+     * Match dot-separated atoms, {@code @}, then either dot-separated atoms or a bracketed dotted quad.
      */
     private static boolean matchesDefaultPattern(CharSequence seq) {
         final int length = seq.length();
@@ -69,7 +56,7 @@ public class EMailValidationUtils {
     }
 
     /**
-     * Match {@code ATOM+(\.ATOM+)*} starting at {@code start} as far as possible.
+     * Match one or more dot-separated atoms starting at {@code start}.
      *
      * @return the index after the match, or {@code -1} if there is none
      */

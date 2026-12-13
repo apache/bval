@@ -55,7 +55,7 @@ public class EMailValidationUtilsTest {
     }
 
     private static void assertMatchesLikePattern(String candidate) {
-        assertEquals(candidate, EMailValidationUtils.isValid(candidate, LEGACY_EMAIL_PATTERN),
+        assertEquals(candidate, LEGACY_EMAIL_PATTERN.matcher(candidate).matches(),
             EMailValidationUtils.isValid(candidate));
     }
 }

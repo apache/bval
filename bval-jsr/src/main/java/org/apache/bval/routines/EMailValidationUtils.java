@@ -16,11 +16,8 @@
  */
 package org.apache.bval.routines;
 
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
-
 /**
- * Validates email addresses using the default rules or a caller-supplied pattern.
+ * Validates email addresses using BVal's default rules.
  */
 public class EMailValidationUtils {
 
@@ -131,30 +128,4 @@ public class EMailValidationUtils {
     private static boolean isDigit(char c) {
         return c >= '0' && c <= '9';
     }
-
-    /**
-     * Learn whether a particular value matches a given pattern per
-     * {@link Matcher#matches()}.
-     * 
-     * @param value
-     * @param aPattern
-     * @return <code>true</code> if <code>value</code> was a <code>String</code>
-     *         matching <code>aPattern</code>
-     */
-    // TODO it would seem to make sense to move or reduce the visibility of this
-    // method as it is more general than email.
-    public static boolean isValid(Object value, Pattern aPattern) {
-        if (value == null) {
-            return true;
-        }
-        if (!(value instanceof CharSequence)) {
-            return false;
-        }
-        CharSequence seq = (CharSequence) value;
-        if (seq.length() == 0) {
-            return true;
-        }
-        return aPattern.matcher(seq).matches();
-    }
-
 }

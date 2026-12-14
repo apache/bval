@@ -16,10 +16,8 @@
  */
 package org.apache.bval.jsr.descriptor;
 
-import java.util.HashSet;
+import java.lang.ref.WeakReference;
 import java.util.List;
-import java.util.Optional;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
@@ -28,13 +26,11 @@ import jakarta.validation.metadata.CascadableDescriptor;
 import jakarta.validation.metadata.ContainerDescriptor;
 import jakarta.validation.metadata.ElementDescriptor;
 import jakarta.validation.metadata.ExecutableDescriptor;
-import jakarta.validation.metadata.MethodType;
 
 import org.apache.bval.jsr.ApacheValidatorFactory;
 import org.apache.bval.jsr.metadata.AnnotationBehaviorMergeStrategy;
 import org.apache.bval.jsr.metadata.CompositeBuilder;
 import org.apache.bval.jsr.metadata.DualBuilder;
-import org.apache.bval.jsr.metadata.EmptyBuilder;
 import org.apache.bval.jsr.metadata.HierarchyBuilder;
 import org.apache.bval.jsr.metadata.MetadataBuilder;
 import org.apache.bval.jsr.metadata.ReflectionBuilder;
@@ -60,10 +56,22 @@ public class DescriptorManager {
 
     private final ApacheValidatorFactory validatorFactory;
     private final ConcurrentMap<Class<?>, BeanD<?>> beanDescriptors = new ConcurrentHashMap<>();
-    /** Keyed by the runtime class of validated objects, which may be a proxy of the described class. */
-    private final ConcurrentMap<Class<?>, BeanD<?>> beanDescriptorsByRuntimeClass = new ConcurrentHashMap<>();
+    private volatile RuntimeClassCache beanDescriptorsByRuntimeClass = new RuntimeClassCache();
     // synchronization unnecessary
     private final ReflectionBuilder reflectionBuilder;
+
+    /**
+     * {@link ClassValue} lets proxy classes unload, but a long-lived bean class can retain a stale
+     * value until the JVM cleans up the entry. A strong reference to the descriptor would also retain
+     * its {@code GroupsComputer}, whose cached validation groups can pin an application's classloader.
+     * The weak reference lets the descriptor be collected once the factory releases it or becomes unreachable.
+     */
+    private final class RuntimeClassCache extends ClassValue<WeakReference<BeanD<?>>> {
+        @Override
+        protected WeakReference<BeanD<?>> computeValue(Class<?> runtimeClass) {
+            return new WeakReference<>(resolveRuntimeClass(runtimeClass));
+        }
+    }
 
     public DescriptorManager(ApacheValidatorFactory validatorFactory) {
         super();
@@ -93,18 +101,18 @@ public class DescriptorManager {
      * @see Proxies#classFor(Class)
      */
     public BeanD<?> getBeanDescriptorForRuntimeClass(Class<?> runtimeClass) {
-        final BeanD<?> existing = beanDescriptorsByRuntimeClass.get(runtimeClass);
-        if (existing != null) {
-            return existing;
-        }
-        final BeanD<?> result = (BeanD<?>) getBeanDescriptor(Proxies.classFor(runtimeClass));
-        beanDescriptorsByRuntimeClass.putIfAbsent(runtimeClass, result);
-        return result;
+        final BeanD<?> descriptor = beanDescriptorsByRuntimeClass.get(runtimeClass).get();
+        // beanDescriptors holds the descriptor strongly unless clear() races with this lookup.
+        return descriptor != null ? descriptor : resolveRuntimeClass(runtimeClass);
+    }
+
+    private BeanD<?> resolveRuntimeClass(Class<?> runtimeClass) {
+        return (BeanD<?>) getBeanDescriptor(Proxies.classFor(runtimeClass));
     }
 
     public void clear() {
         beanDescriptors.clear();
-        beanDescriptorsByRuntimeClass.clear();
+        beanDescriptorsByRuntimeClass = new RuntimeClassCache();
     }
 
     private <T> MetadataBuilder.ForBean<T> builder(Class<T> beanClass) {

@@ -41,6 +41,26 @@ import org.junit.Test;
  * @author Carlos Vara
  */
 public class GroupSequenceIsolationTest extends ValidationTestBase {
+    @GroupSequence({ Default.class, GroupA1.class })
+    interface DefaultFirst {
+    }
+
+    @GroupSequence({ GroupA1.class, Default.class })
+    interface DefaultLast {
+    }
+
+    static class BothInvalid {
+        @NotNull String primary;
+        @NotNull(groups = GroupA1.class) String secondary;
+    }
+
+    @Test
+    public void oppositeSequencesKeepTheirOrderOnTheSameValidator() {
+        final BothInvalid bean = new BothInvalid();
+        assertEquals(set("primary"), violationPaths(validator.validate(bean, DefaultFirst.class)));
+        assertEquals(set("secondary"), violationPaths(validator.validate(bean, DefaultLast.class)));
+        assertEquals(set("primary"), violationPaths(validator.validate(bean, DefaultFirst.class)));
+    }
 
     /**
      * When validating the {@link Default} group in a bean whose class doesn't

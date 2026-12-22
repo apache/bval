@@ -22,12 +22,15 @@ import java.lang.annotation.ElementType;
 import java.lang.reflect.AnnotatedElement;
 import java.lang.reflect.Type;
 import java.lang.reflect.TypeVariable;
+import java.util.Collections;
 import java.util.Map;
 import java.util.Set;
 
+import jakarta.validation.groups.Default;
 import jakarta.validation.metadata.ConstraintDescriptor;
 import jakarta.validation.metadata.ElementDescriptor;
 
+import org.apache.bval.jsr.groups.Group;
 import org.apache.bval.jsr.groups.GroupStrategy;
 import org.apache.bval.jsr.groups.GroupsComputer;
 import org.apache.bval.jsr.metadata.Meta;
@@ -72,11 +75,33 @@ public abstract class ElementD<E extends AnnotatedElement, R extends MetadataRea
         }
     }
 
+    private static final ConstraintD<?>[] NO_CONSTRAINTS = {};
+
+    /**
+     * Learn whether {@code constraint} applies to any of {@code targetGroups}.
+     *
+     * @param constraint
+     * @param targetGroups
+     * @return {@code boolean}
+     */
+    static boolean matchesGroups(ConstraintD<?> constraint, Set<Group> targetGroups) {
+        final Set<Class<?>> constraintGroups = constraint.getGroups();
+        final boolean impliesDefault = constraintGroups.contains(Default.class);
+        for (final Group target : targetGroups) {
+            final Class<?> g = target.getGroup();
+            if (constraintGroups.contains(g) || impliesDefault && constraint.getDeclaringClass().equals(g)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     protected final Type genericType;
     final GroupsComputer groupsComputer;
 
     private final Meta<E> meta;
     private final Set<ConstraintD<?>> constraints;
+    private final GroupStrategyMap<ConstraintD<?>[]> constraintsByGroups;
 
     protected ElementD(R reader) {
         super();
@@ -84,6 +109,7 @@ public abstract class ElementD<E extends AnnotatedElement, R extends MetadataRea
         this.meta = reader.meta;
         this.genericType = reader.meta.getType();
         this.constraints = reader.getConstraints();
+        this.constraintsByGroups = constraints.isEmpty() ? null : new GroupStrategyMap<>(this::matchingConstraints);
         this.groupsComputer = reader.getValidatorFactory().getGroupsComputer();
     }
 
@@ -96,6 +122,22 @@ public abstract class ElementD<E extends AnnotatedElement, R extends MetadataRea
     @Override
     public Set<ConstraintDescriptor<?>> getConstraintDescriptors() {
         return (Set) constraints;
+    }
+
+    /**
+     * Get the constraints of this element that apply to any group of {@code groups}, in declaration order. The
+     * result is cached per {@link GroupStrategy} and must not be modified.
+     *
+     * @param groups
+     * @return {@link ConstraintD} array, possibly empty
+     */
+    public ConstraintD<?>[] getConstraintsFor(GroupStrategy groups) {
+        return constraintsByGroups == null ? NO_CONSTRAINTS : constraintsByGroups.get(groups);
+    }
+
+    private ConstraintD<?>[] matchingConstraints(GroupStrategy groups) {
+        final Set<Group> targetGroups = groups.getGroups();
+        return constraints.stream().filter(c -> matchesGroups(c, targetGroups)).toArray(ConstraintD<?>[]::new);
     }
 
     @Override
@@ -118,6 +160,20 @@ public abstract class ElementD<E extends AnnotatedElement, R extends MetadataRea
     public abstract Type getGenericType();
 
     public abstract GroupStrategy getGroupStrategy();
+
+    /**
+     * Get {@code groups} with {@link Group#DEFAULT} redefined as {@link #getGroupStrategy()}. Returns
+     * {@code groups} itself (same instance) when no redefinition applies.
+     *
+     * @param groups
+     * @return {@link GroupStrategy}
+     */
+    public final GroupStrategy getLocalGroupStrategy(GroupStrategy groups) {
+        if (groups instanceof Group) {
+            return Group.DEFAULT.equals(groups) ? getGroupStrategy() : groups;
+        }
+        return GroupStrategy.redefining(groups, Collections.singletonMap(Group.DEFAULT, getGroupStrategy()));
+    }
 
     @Override
     public String toString() {

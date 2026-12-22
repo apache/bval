@@ -318,8 +318,8 @@ public class PathImpl implements Path, Serializable {
     }
 
     /**
-     * Learn whether {@code other} equals this path with its leaf node removed as by {@link #removeLeafNode()},
-     * without copying either path.
+     * Learn whether {@code other} equals this path with its leaf node removed as by {@link #removeLeafNode()}.
+     * Neither path is copied unless this path has a single node.
      *
      * @param other
      * @return {@code boolean}

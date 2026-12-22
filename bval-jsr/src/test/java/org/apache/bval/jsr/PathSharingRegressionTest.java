@@ -26,6 +26,7 @@ import java.lang.annotation.Documented;
 import java.lang.annotation.Retention;
 import java.lang.annotation.Target;
 import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -120,6 +121,42 @@ public class PathSharingRegressionTest extends ValidationTestBase {
             final String name = current == custom ? "orders" : original;
             assertEquals(Set.of("submit." + name + "[a].<map value>[1].code"),
                 pathsOf(current.forExecutables().validateParameters(service, submit, args)));
+        }
+    }
+
+    @Test
+    public void defaultParameterNamesCanBeModifiedByDelegatingProviders() throws NoSuchMethodException {
+        final Method submit = Service.class.getMethod("submit", Map.class);
+        final var provider = new DefaultParameterNameProvider();
+        final List<String> expected = List.copyOf(provider.getParameterNames(submit));
+        provider.getParameterNames(submit).set(0, "renamed");
+        assertEquals(expected, provider.getParameterNames(submit));
+    }
+
+    public interface Greeter {
+        @NotNull
+        String greet(@NotNull String name);
+    }
+
+    public static class PoliteGreeter implements Greeter {
+        @Override
+        public String greet(String name) {
+            return null;
+        }
+    }
+
+    public static class PoliteGreeter$$Proxy extends PoliteGreeter {
+    }
+
+    @Test
+    public void executableConstraintsApplyToLambdasAndProxies() throws NoSuchMethodException {
+        final Method greet = Greeter.class.getMethod("greet", String.class);
+        final Greeter lambda = name -> null;
+        final Greeter jdkProxy = (Greeter) Proxy.newProxyInstance(Greeter.class.getClassLoader(),
+            new Class<?>[] { Greeter.class }, (proxy, method, args) -> method.invoke(lambda, args));
+        for (Greeter greeter : List.of(lambda, jdkProxy, new PoliteGreeter(), new PoliteGreeter$$Proxy())) {
+            assertEquals(1, validator.forExecutables().validateParameters(greeter, greet, new Object[1]).size());
+            assertEquals(1, validator.forExecutables().validateReturnValue(greeter, greet, null).size());
         }
     }
 

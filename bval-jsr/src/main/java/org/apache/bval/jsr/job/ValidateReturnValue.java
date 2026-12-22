@@ -61,8 +61,7 @@ public abstract class ValidateReturnValue<E extends Executable, T> extends Valid
 
         @Override
         protected ExecutableDescriptor describe() {
-            return ((BeanD<?>) validatorContext.getDescriptorManager().getBeanDescriptor(object.getClass()))
-                .getConstraintsForExecutable(executable);
+            return describeMethodOf(object);
         }
 
         @Override

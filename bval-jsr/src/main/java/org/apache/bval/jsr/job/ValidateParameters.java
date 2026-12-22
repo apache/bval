@@ -59,8 +59,7 @@ public abstract class ValidateParameters<E extends Executable, T> extends Valida
 
         @Override
         protected ExecutableDescriptor describe() {
-            return ((BeanD<?>) validatorContext.getDescriptorManager().getBeanDescriptor(object.getClass()))
-                .getConstraintsForExecutable(executable);
+            return describeMethodOf(object);
         }
 
         @SuppressWarnings("unchecked")

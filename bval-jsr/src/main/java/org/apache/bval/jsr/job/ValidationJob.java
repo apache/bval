@@ -21,7 +21,6 @@ package org.apache.bval.jsr.job;
 import java.lang.reflect.Array;
 import java.lang.reflect.Type;
 import java.lang.reflect.TypeVariable;
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
@@ -36,15 +35,11 @@ import jakarta.validation.ConstraintValidator;
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.ElementKind;
 import jakarta.validation.MessageInterpolator;
-import jakarta.validation.Path;
 import jakarta.validation.TraversableResolver;
 import jakarta.validation.UnexpectedTypeException;
 import jakarta.validation.ValidationException;
 import jakarta.validation.constraintvalidation.ValidationTarget;
-import jakarta.validation.metadata.CascadableDescriptor;
 import jakarta.validation.metadata.ConstraintDescriptor;
-import jakarta.validation.metadata.ContainerDescriptor;
-import jakarta.validation.metadata.ContainerElementTypeDescriptor;
 import jakarta.validation.metadata.GroupConversionDescriptor;
 import jakarta.validation.metadata.PropertyDescriptor;
 import jakarta.validation.metadata.ValidateUnwrappedValue;
@@ -55,7 +50,6 @@ import org.apache.bval.jsr.ConstraintViolationImpl;
 import org.apache.bval.jsr.GraphContext;
 import org.apache.bval.jsr.descriptor.BeanD;
 import org.apache.bval.jsr.descriptor.CascadableContainerD;
-import org.apache.bval.jsr.descriptor.ComposedD;
 import org.apache.bval.jsr.descriptor.ConstraintD;
 import org.apache.bval.jsr.descriptor.ContainerElementTypeD;
 import org.apache.bval.jsr.descriptor.DescriptorManager;
@@ -362,7 +356,7 @@ public abstract class ValidationJob<T> {
         }
     }
 
-    public class SproutFrame<D extends ElementD<?, ?> & CascadableDescriptor & ContainerDescriptor> extends Frame<D> {
+    public class SproutFrame<D extends CascadableContainerD<?, ?>> extends Frame<D> {
 
         public SproutFrame(D descriptor, GraphContext context) {
             this(null, descriptor, context);
@@ -376,7 +370,7 @@ public abstract class ValidationJob<T> {
         void validateDescriptorConstraints(GroupStrategy groups, Consumer<ConstraintViolation<T>> sink) {
             super.validateDescriptorConstraints(groups, sink);
             if (context.getValue() != null) {
-                for (final ContainerElementTypeD d : containerElementTypes(descriptor)) {
+                for (final ContainerElementTypeD d : descriptor.getLeafContainerElementTypes()) {
                     if (d.getConstraintsFor(groups).length == 0 && d.getConstrainedContainerElementTypes().isEmpty()) {
                         continue;
                     }
@@ -416,7 +410,7 @@ public abstract class ValidationJob<T> {
         }
 
         private void cascade(GroupStrategy groups, Consumer<ConstraintViolation<T>> sink) {
-            for (final ContainerElementTypeD d : containerElementTypes(descriptor)) {
+            for (final ContainerElementTypeD d : descriptor.getLeafContainerElementTypes()) {
                 if (!d.isCascaded() && d.getConstrainedContainerElementTypes().isEmpty()) {
                     continue;
                 }
@@ -612,17 +606,6 @@ public abstract class ValidationJob<T> {
      */
     private static final Consumer<?> DISCARD = cv -> {
     };
-
-    private static ContainerElementTypeD[] containerElementTypes(ContainerDescriptor descriptor) {
-        if (descriptor instanceof CascadableContainerD<?, ?>) {
-            return ((CascadableContainerD<?, ?>) descriptor).getLeafContainerElementTypes();
-        }
-        final List<ContainerElementTypeD> result = new ArrayList<>();
-        for (final ContainerElementTypeDescriptor d : descriptor.getConstrainedContainerElementTypes()) {
-            ComposedD.forEachUnwrapped(d, ContainerElementTypeD.class, result::add);
-        }
-        return result.toArray(new ContainerElementTypeD[0]);
-    }
 
     protected static final TypeVariable<?> MAP_VALUE = Map.class.getTypeParameters()[1];
     protected static final TypeVariable<?> ITERABLE_ELEMENT = Iterable.class.getTypeParameters()[0];

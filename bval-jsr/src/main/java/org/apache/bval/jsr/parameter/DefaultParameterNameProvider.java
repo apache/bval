@@ -22,7 +22,7 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.Executable;
 import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
-import java.util.Collections;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
@@ -38,11 +38,11 @@ public class DefaultParameterNameProvider implements ParameterNameProvider {
     private List<String> parameterNames(Executable exe) {
         List<String> result = parameterNames.get(exe);
         if (result == null) {
-            result = Collections.unmodifiableList(
-                Stream.of(exe.getParameters()).map(Parameter::getName).collect(Collectors.toList()));
+            result = Stream.of(exe.getParameters()).map(Parameter::getName).collect(Collectors.toList());
             parameterNames.putIfAbsent(exe, result);
         }
-        return result;
+        // callers may modify the names they get
+        return new ArrayList<>(result);
     }
 
     @Override

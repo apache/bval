@@ -28,6 +28,8 @@ import jakarta.validation.Path.Node;
 import jakarta.validation.metadata.ExecutableDescriptor;
 
 import org.apache.bval.jsr.ApacheFactoryContext;
+import org.apache.bval.jsr.descriptor.BeanD;
+import org.apache.bval.jsr.descriptor.DescriptorManager;
 import org.apache.bval.jsr.metadata.Meta;
 import org.apache.bval.jsr.util.NodeImpl;
 import org.apache.bval.jsr.util.PathImpl;
@@ -89,4 +91,21 @@ public abstract class ValidateExecutable<E extends Executable, T> extends Valida
     }
 
     protected abstract ExecutableDescriptor describe();
+
+    /**
+     * Describe {@link #executable} as a method of {@code object}, sharing the descriptor of a proxied class among its
+     * proxies.
+     *
+     * @param object
+     * @return {@link ExecutableDescriptor} or {@code null} if the method is not constrained
+     */
+    final ExecutableDescriptor describeMethodOf(Object object) {
+        final DescriptorManager descriptorManager = validatorContext.getDescriptorManager();
+        BeanD<?> bean = descriptorManager.getBeanDescriptorForRuntimeClass(object.getClass());
+        if (!executable.getDeclaringClass().isAssignableFrom(bean.getElementClass())) {
+            // unwrapping lost the type declaring the method, e.g. the interface of a lambda
+            bean = (BeanD<?>) descriptorManager.getBeanDescriptor(object.getClass());
+        }
+        return bean.getConstraintsForExecutable(executable);
+    }
 }

@@ -25,10 +25,11 @@ import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
-import java.io.ObjectStreamClass;
+import java.io.ByteArrayInputStream;
+import java.io.ObjectInputStream;
+import java.util.Base64;
 import java.util.Collections;
 import java.util.Iterator;
-import java.util.LinkedList;
 
 import jakarta.validation.Path;
 import jakarta.validation.ValidationException;
@@ -42,10 +43,32 @@ import org.junit.Test;
  * @since <pre>10/01/2009</pre>
  */
 public class PathImplTest {
+    /** {@code a[3].b} as serialized by BVal 3.1.0, whose paths are backed by a {@link java.util.LinkedList}. */
+    private static final String LEGACY_PATH =
+        "rO0ABXNyACFvcmcuYXBhY2hlLmJ2YWwuanNyLnV0aWwuUGF0aEltcGwAAAAAAAAAAQIAAloACnNoYXJlZExlYWZMAAhub2RlTGlz"
+        + "dHQAFkxqYXZhL3V0aWwvTGlua2VkTGlzdDt4cABzcgAUamF2YS51dGlsLkxpbmtlZExpc3QMKVNdSmCIIgMAAHhwdwQAAAACc3IA"
+        + "Mm9yZy5hcGFjaGUuYnZhbC5qc3IudXRpbC5Ob2RlSW1wbCRQcm9wZXJ0eU5vZGVJbXBshOdnMNIsAPgCAAB4cgAhb3JnLmFwYWNo"
+        + "ZS5idmFsLmpzci51dGlsLk5vZGVJbXBsAAAAAAAAAAECAAhaAAppbkl0ZXJhYmxlSQAOcGFyYW1ldGVySW5kZXhMAA1jb250YWlu"
+        + "ZXJUeXBldAARTGphdmEvbGFuZy9DbGFzcztMAAVpbmRleHQAE0xqYXZhL2xhbmcvSW50ZWdlcjtMAANrZXl0ABJMamF2YS9sYW5n"
+        + "L09iamVjdDtMAARuYW1ldAASTGphdmEvbGFuZy9TdHJpbmc7TAAOcGFyYW1ldGVyVHlwZXN0ABBMamF2YS91dGlsL0xpc3Q7TAAR"
+        + "dHlwZUFyZ3VtZW50SW5kZXhxAH4ACHhwAAAAAABwcHB0AAFhcHBzcQB+AAUBAAAAAHBzcgARamF2YS5sYW5nLkludGVnZXIS4qCk"
+        + "94GHOAIAAUkABXZhbHVleHIAEGphdmEubGFuZy5OdW1iZXKGrJUdC5TgiwIAAHhwAAAAA3B0AAFicHB4";
+
     @Test
-    public void serializedNodeListAcceptsLegacyPaths() {
-        final ObjectStreamClass descriptor = ObjectStreamClass.lookup(PathImpl.class);
-        assertTrue(descriptor.getField("nodeList").getType().isAssignableFrom(LinkedList.class));
+    public void readsPathsSerializedByPreviousVersions() throws Exception {
+        final byte[] bytes = Base64.getDecoder().decode(LEGACY_PATH);
+        final PathImpl path;
+        try (ObjectInputStream in = new ObjectInputStream(new ByteArrayInputStream(bytes))) {
+            path = (PathImpl) in.readObject();
+        }
+        final PathImpl expected = PathImpl.createPathFromString("a[3].b");
+        assertEquals(expected, path);
+        assertEquals(expected.hashCode(), path.hashCode());
+
+        path.addProperty("c");
+        assertEquals("a[3].b.c", path.toString());
+        path.removeLeafNode();
+        assertEquals(expected, path);
     }
 
     @Test

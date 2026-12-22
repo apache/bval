@@ -138,7 +138,10 @@ public class ConstraintValidatorContextImpl<T> implements ConstraintValidatorCon
     private final ConstraintD<?> constraint;
     // ValidationJob collects the final results in a set. Avoid scanning this list for each custom violation.
     private List<ConstraintViolation<T>> violations;
-    /** Whether violations are only counted, not built, because the caller discards them. */
+    /**
+     * Whether the caller discards violations, so they are not built. Reporting one then only makes {@link #violations}
+     * an empty, non-null list.
+     */
     private final boolean discardViolations;
     private boolean defaultConstraintViolationDisabled;
 

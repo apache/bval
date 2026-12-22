@@ -26,7 +26,6 @@ import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.function.Consumer;
-import java.util.stream.Stream;
 
 import jakarta.validation.ValidationException;
 import jakarta.validation.metadata.PropertyDescriptor;
@@ -130,11 +129,6 @@ public abstract class PropertyD<E extends AnnotatedElement> extends CascadableCo
 
     protected PropertyD(MetadataReader.ForContainer<E> reader, BeanD<?> parent) {
         super(reader, parent);
-    }
-
-    public final Stream<GraphContext> read(GraphContext context) {
-        final GraphContext child = readChild(context);
-        return child == null ? Stream.empty() : Stream.of(child);
     }
 
     /**

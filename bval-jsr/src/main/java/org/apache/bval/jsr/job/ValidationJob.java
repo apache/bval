@@ -297,7 +297,7 @@ public abstract class ValidationJob<T> {
          */
         private boolean validateGroup(GroupStrategy gs, PropertyD<?>[] properties, Object[] propertyFrames,
                 boolean redefined, Consumer<ConstraintViolation<T>> sink) {
-            final int originalCount = violationCount();
+            final int originalCount = violationCount;
             validateDescriptorConstraints(gs, sink);
             for (int i = 0; i < properties.length; i++) {
                 final PropertyD<?> d = properties[i];
@@ -314,7 +314,7 @@ public abstract class ValidationJob<T> {
                     }
                 }
             }
-            return violationCount() == originalCount;
+            return violationCount == originalCount;
         }
 
         protected Frame<?> propertyFrame(PropertyD<?> d, GraphContext context) {
@@ -629,6 +629,8 @@ public abstract class ValidationJob<T> {
 
     /** Collected violations; {@code null} until the first one is reported. */
     private Set<ConstraintViolation<T>> results;
+    /** Number of violations reported so far, including any equal to one already in {@link #results}. */
+    private int violationCount;
     /** What {@link #getResults()} returns once computed. */
     private Set<ConstraintViolation<T>> resultsView;
 
@@ -655,6 +657,7 @@ public abstract class ValidationJob<T> {
     }
 
     private void addResult(ConstraintViolation<T> violation) {
+        violationCount++;
         if (results == null) {
             results = new LinkedHashSet<>();
         }
@@ -691,14 +694,10 @@ public abstract class ValidationJob<T> {
 
     protected <U> Predicate<U> noViolations(Consumer<? super U> consumer) {
         return u -> {
-            final int originalCount = violationCount();
+            final int originalCount = violationCount;
             consumer.accept(u);
-            return violationCount() == originalCount;
+            return violationCount == originalCount;
         };
-    }
-
-    private int violationCount() {
-        return results == null ? 0 : results.size();
     }
 
     private String interpolate(String messageTemplate, MessageInterpolator.Context context) {

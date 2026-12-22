@@ -16,10 +16,8 @@
  */
 package org.apache.bval.jsr.descriptor;
 
-import java.util.HashSet;
+import java.lang.ref.WeakReference;
 import java.util.List;
-import java.util.Optional;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
@@ -28,16 +26,15 @@ import jakarta.validation.metadata.CascadableDescriptor;
 import jakarta.validation.metadata.ContainerDescriptor;
 import jakarta.validation.metadata.ElementDescriptor;
 import jakarta.validation.metadata.ExecutableDescriptor;
-import jakarta.validation.metadata.MethodType;
 
 import org.apache.bval.jsr.ApacheValidatorFactory;
 import org.apache.bval.jsr.metadata.AnnotationBehaviorMergeStrategy;
 import org.apache.bval.jsr.metadata.CompositeBuilder;
 import org.apache.bval.jsr.metadata.DualBuilder;
-import org.apache.bval.jsr.metadata.EmptyBuilder;
 import org.apache.bval.jsr.metadata.HierarchyBuilder;
 import org.apache.bval.jsr.metadata.MetadataBuilder;
 import org.apache.bval.jsr.metadata.ReflectionBuilder;
+import org.apache.bval.jsr.util.Proxies;
 import org.apache.bval.util.Validate;
 
 public class DescriptorManager {
@@ -59,22 +56,27 @@ public class DescriptorManager {
 
     private final ApacheValidatorFactory validatorFactory;
     private final ConcurrentMap<Class<?>, BeanD<?>> beanDescriptors = new ConcurrentHashMap<>();
-    /** Same meaning as {@link BeanDescriptor#isBeanConstrained()} — avoids loading metadata on repeat {@code hasWork} checks. */
-    private final ConcurrentMap<Class<?>, Boolean> beanConstrainedByType = new ConcurrentHashMap<>();
+    private volatile RuntimeClassCache beanDescriptorsByRuntimeClass = new RuntimeClassCache();
     // synchronization unnecessary
     private final ReflectionBuilder reflectionBuilder;
+
+    /**
+     * {@link ClassValue} lets proxy classes unload, but a long-lived bean class can retain a stale
+     * value until the JVM cleans up the entry. A strong reference to the descriptor would also retain
+     * its {@code GroupsComputer}, whose cached validation groups can pin an application's classloader.
+     * The weak reference lets the descriptor be collected once the factory releases it or becomes unreachable.
+     */
+    private final class RuntimeClassCache extends ClassValue<WeakReference<BeanD<?>>> {
+        @Override
+        protected WeakReference<BeanD<?>> computeValue(Class<?> runtimeClass) {
+            return new WeakReference<>(resolveRuntimeClass(runtimeClass));
+        }
+    }
 
     public DescriptorManager(ApacheValidatorFactory validatorFactory) {
         super();
         this.validatorFactory = Validate.notNull(validatorFactory, "validatorFactory");
         this.reflectionBuilder = new ReflectionBuilder(validatorFactory);
-    }
-
-    /**
-     * @return cached result of {@link BeanDescriptor#isBeanConstrained()} for this class, or {@code null} if unknown
-     */
-    public Boolean getCachedBeanConstrained(Class<?> beanClass) {
-        return beanConstrainedByType.get(beanClass);
     }
 
     public <T> BeanDescriptor getBeanDescriptor(Class<T> beanClass) {
@@ -83,19 +85,34 @@ public class DescriptorManager {
         // cannot use computeIfAbsent due to recursion being the usual case:
         final BeanD<?> existing = beanDescriptors.get(beanClass);
         if (existing != null) {
-            beanConstrainedByType.put(beanClass, existing.isBeanConstrained());
             return existing;
         }
         final BeanD<?> value = new BeanD<>(new MetadataReader(validatorFactory, beanClass).forBean(builder(beanClass)));
         final BeanD<?> previous = beanDescriptors.putIfAbsent(beanClass, value);
-        final BeanD<?> result = previous == null ? value : previous;
-        beanConstrainedByType.put(beanClass, result.isBeanConstrained());
-        return result;
+        return previous == null ? value : previous;
+    }
+
+    /**
+     * Get the descriptor for an object of runtime type {@code runtimeClass}, which is first unwrapped if it is a
+     * proxy class.
+     *
+     * @param runtimeClass
+     * @return {@link BeanD}
+     * @see Proxies#classFor(Class)
+     */
+    public BeanD<?> getBeanDescriptorForRuntimeClass(Class<?> runtimeClass) {
+        final BeanD<?> descriptor = beanDescriptorsByRuntimeClass.get(runtimeClass).get();
+        // beanDescriptors holds the descriptor strongly unless clear() races with this lookup.
+        return descriptor != null ? descriptor : resolveRuntimeClass(runtimeClass);
+    }
+
+    private BeanD<?> resolveRuntimeClass(Class<?> runtimeClass) {
+        return (BeanD<?>) getBeanDescriptor(Proxies.classFor(runtimeClass));
     }
 
     public void clear() {
         beanDescriptors.clear();
-        beanConstrainedByType.clear();
+        beanDescriptorsByRuntimeClass = new RuntimeClassCache();
     }
 
     private <T> MetadataBuilder.ForBean<T> builder(Class<T> beanClass) {

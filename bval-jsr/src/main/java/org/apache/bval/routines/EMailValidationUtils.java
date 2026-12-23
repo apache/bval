@@ -16,10 +16,22 @@
  */
 package org.apache.bval.routines;
 
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
 /**
  * Validates email addresses using BVal's default rules.
  */
 public class EMailValidationUtils {
+    private static final String ATOM = "[^\\x00-\\x1F\\(\\)\\<\\>\\@\\,\\;\\:\\\\\\\"\\.\\[\\]\\s]";
+    private static final String DOMAIN = "(" + ATOM + "+(\\." + ATOM + "+)*";
+    private static final String IP_DOMAIN = "\\[[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}\\]";
+
+    /**
+     * Pattern equivalent to the rules applied by {@link #isValid(Object)}, which does not use it itself.
+     */
+    public static final Pattern DEFAULT_EMAIL_PATTERN = Pattern.compile(
+        "^" + ATOM + "+(\\." + ATOM + "+)*@" + DOMAIN + "|" + IP_DOMAIN + ")$", Pattern.CASE_INSENSITIVE);
 
     /**
      * Learn whether a given object is a valid email address.
@@ -37,6 +49,26 @@ public class EMailValidationUtils {
         }
         final CharSequence seq = (CharSequence) value;
         return seq.length() == 0 || matchesDefaultPattern(seq);
+    }
+
+    /**
+     * Learn whether a particular value matches a given pattern per
+     * {@link Matcher#matches()}.
+     *
+     * @param value
+     * @param aPattern
+     * @return <code>true</code> if <code>value</code> was a <code>CharSequence</code>
+     *         matching <code>aPattern</code>, or was <code>null</code> or empty
+     */
+    public static boolean isValid(Object value, Pattern aPattern) {
+        if (value == null) {
+            return true;
+        }
+        if (!(value instanceof CharSequence)) {
+            return false;
+        }
+        final CharSequence seq = (CharSequence) value;
+        return seq.length() == 0 || aPattern.matcher(seq).matches();
     }
 
     /**

@@ -133,6 +133,9 @@ public class BValExtension implements Extension {
      * @return {@code boolean}
      */
     public boolean isMethodValidated(final Class<?> targetClass, final Method method) {
+        if (!isExecutableValidationEnabled) {
+            return false;
+        }
         final Signature signature = Signature.of(method);
 
         AnnotatedMethod<?> declaringMethod = null;

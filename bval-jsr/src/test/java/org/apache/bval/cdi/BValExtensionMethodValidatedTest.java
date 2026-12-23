@@ -21,6 +21,10 @@ package org.apache.bval.cdi;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import java.io.IOException;
+import java.net.URL;
+import java.util.Enumeration;
+
 import jakarta.inject.Inject;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.executable.ExecutableType;
@@ -68,8 +72,33 @@ public class BValExtensionMethodValidatedTest {
         assertFalse(isMethodValidated(GetterService.class, "find"));
     }
 
+    @Test
+    public void nothingIsValidatedIfExecutableValidationIsDisabled() throws Exception {
+        final BValExtension disabled = newExtension("sample-validation-executable-disabled.xml");
+
+        assertFalse(disabled.isMethodValidated(DefaultService.class, DefaultService.class.getMethod("find")));
+        assertFalse(disabled.isMethodValidated(DefaultService.class, DefaultService.class.getMethod("getImplicit")));
+        assertFalse(disabled.isMethodValidated(GetterService.class, GetterService.class.getMethod("getName")));
+    }
+
     private boolean isMethodValidated(final Class<?> type, final String method) throws Exception {
         return extension.isMethodValidated(type, type.getMethod(method));
+    }
+
+    private static BValExtension newExtension(final String validationXml) {
+        final Thread thread = Thread.currentThread();
+        final ClassLoader original = thread.getContextClassLoader();
+        thread.setContextClassLoader(new ClassLoader(original) {
+            @Override
+            public Enumeration<URL> getResources(final String name) throws IOException {
+                return super.getResources("META-INF/validation.xml".equals(name) ? validationXml : name);
+            }
+        });
+        try {
+            return new BValExtension();
+        } finally {
+            thread.setContextClassLoader(original);
+        }
     }
 
     public static class DefaultService {

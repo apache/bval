@@ -25,8 +25,11 @@ import java.util.function.Function;
 
 import jakarta.validation.Path;
 import jakarta.validation.Path.Node;
+import jakarta.validation.metadata.ExecutableDescriptor;
 
 import org.apache.bval.jsr.ApacheFactoryContext;
+import org.apache.bval.jsr.descriptor.BeanD;
+import org.apache.bval.jsr.descriptor.DescriptorManager;
 import org.apache.bval.jsr.metadata.Meta;
 import org.apache.bval.jsr.util.NodeImpl;
 import org.apache.bval.jsr.util.PathImpl;
@@ -44,6 +47,9 @@ public abstract class ValidateExecutable<E extends Executable, T> extends Valida
     protected final E executable;
 
     private final Function<E, Path.Node> executableNode;
+    private PathImpl basePath;
+    private ExecutableDescriptor executableDescriptor;
+    private boolean described;
 
     @SuppressWarnings("unchecked")
     public ValidateExecutable(ApacheFactoryContext validatorContext, Class<?>[] groups, Meta<E> meta) {
@@ -64,8 +70,42 @@ public abstract class ValidateExecutable<E extends Executable, T> extends Valida
     }
 
     protected PathImpl createBasePath() {
-        final PathImpl path = PathImpl.create();
-        path.addNode(executableNode.apply(executable));
-        return path;
+        if (basePath == null) {
+            basePath = PathImpl.create();
+            basePath.addNode(executableNode.apply(executable));
+        }
+        return PathImpl.copy(basePath);
+    }
+
+    /**
+     * Get the descriptor of {@link #executable}, computed once per job.
+     *
+     * @return {@link ExecutableDescriptor} or {@code null} if the executable is not constrained
+     */
+    protected final ExecutableDescriptor getExecutableDescriptor() {
+        if (!described) {
+            executableDescriptor = describe();
+            described = true;
+        }
+        return executableDescriptor;
+    }
+
+    protected abstract ExecutableDescriptor describe();
+
+    /**
+     * Describe {@link #executable} as a method of {@code object}, sharing the descriptor of a proxied class among its
+     * proxies.
+     *
+     * @param object
+     * @return {@link ExecutableDescriptor} or {@code null} if the method is not constrained
+     */
+    final ExecutableDescriptor describeMethodOf(Object object) {
+        final DescriptorManager descriptorManager = validatorContext.getDescriptorManager();
+        BeanD<?> bean = descriptorManager.getBeanDescriptorForRuntimeClass(object.getClass());
+        if (!executable.getDeclaringClass().isAssignableFrom(bean.getElementClass())) {
+            // unwrapping lost the type declaring the method, e.g. the interface of a lambda
+            bean = (BeanD<?>) descriptorManager.getBeanDescriptor(object.getClass());
+        }
+        return bean.getConstraintsForExecutable(executable);
     }
 }

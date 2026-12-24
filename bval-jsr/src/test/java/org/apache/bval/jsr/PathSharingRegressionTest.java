@@ -25,6 +25,8 @@ import static org.junit.Assert.assertTrue;
 import java.lang.annotation.Documented;
 import java.lang.annotation.Retention;
 import java.lang.annotation.Target;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -49,6 +51,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 
+import org.apache.bval.jsr.parameter.DefaultParameterNameProvider;
 import org.junit.Test;
 
 /**
@@ -96,6 +99,66 @@ public class PathSharingRegressionTest extends ValidationTestBase {
     }
 
     // ---- container-element paths (copy-on-write / lazy path core risk) ------
+
+    public static class Service {
+        public void submit(Map<String, List<@Valid Item>> items) {
+        }
+    }
+
+    @Test
+    public void nestedParameterPathsUseTheCurrentNameProvider() throws NoSuchMethodException {
+        final Method submit = Service.class.getMethod("submit", Map.class);
+        final Object[] args = { Map.of("a", List.of(new Item("ok"), new Item(""))) };
+        final Service service = new Service();
+        final var custom = factory.usingContext().parameterNameProvider(new DefaultParameterNameProvider() {
+            @Override
+            public List<String> getParameterNames(Method method) {
+                return submit.equals(method) ? List.of("orders") : super.getParameterNames(method);
+            }
+        }).getValidator();
+        final String original = factory.getParameterNameProvider().getParameterNames(submit).get(0);
+        for (var current : List.of(validator, custom, validator)) {
+            final String name = current == custom ? "orders" : original;
+            assertEquals(Set.of("submit." + name + "[a].<map value>[1].code"),
+                pathsOf(current.forExecutables().validateParameters(service, submit, args)));
+        }
+    }
+
+    @Test
+    public void defaultParameterNamesCanBeModifiedByDelegatingProviders() throws NoSuchMethodException {
+        final Method submit = Service.class.getMethod("submit", Map.class);
+        final var provider = new DefaultParameterNameProvider();
+        final List<String> expected = List.copyOf(provider.getParameterNames(submit));
+        provider.getParameterNames(submit).set(0, "renamed");
+        assertEquals(expected, provider.getParameterNames(submit));
+    }
+
+    public interface Greeter {
+        @NotNull
+        String greet(@NotNull String name);
+    }
+
+    public static class PoliteGreeter implements Greeter {
+        @Override
+        public String greet(String name) {
+            return null;
+        }
+    }
+
+    public static class PoliteGreeter$$Proxy extends PoliteGreeter {
+    }
+
+    @Test
+    public void executableConstraintsApplyToLambdasAndProxies() throws NoSuchMethodException {
+        final Method greet = Greeter.class.getMethod("greet", String.class);
+        final Greeter lambda = name -> null;
+        final Greeter jdkProxy = (Greeter) Proxy.newProxyInstance(Greeter.class.getClassLoader(),
+            new Class<?>[] { Greeter.class }, (proxy, method, args) -> method.invoke(lambda, args));
+        for (Greeter greeter : List.of(lambda, jdkProxy, new PoliteGreeter(), new PoliteGreeter$$Proxy())) {
+            assertEquals(1, validator.forExecutables().validateParameters(greeter, greet, new Object[1]).size());
+            assertEquals(1, validator.forExecutables().validateReturnValue(greeter, greet, null).size());
+        }
+    }
 
     @Test
     public void listElementPathsAreDistinctAndCorrect() {
@@ -189,8 +252,11 @@ public class PathSharingRegressionTest extends ValidationTestBase {
         @Override
         public boolean isValid(Object value, ConstraintValidatorContext context) {
             context.disableDefaultConstraintViolation();
-            context.buildConstraintViolationWithTemplate("keyed")
-                .addPropertyNode("prop").inIterable().atKey("myKey").addConstraintViolation();
+            // Distinct keys can have the same string representation.
+            for (Object key : List.of(1, "1", 1L)) {
+                context.buildConstraintViolationWithTemplate("keyed")
+                    .addPropertyNode("prop").inIterable().atKey(key).addConstraintViolation();
+            }
             context.buildConstraintViolationWithTemplate("indexed")
                 .addPropertyNode("other").inIterable().atIndex(3).addConstraintViolation();
             return false;
@@ -204,9 +270,17 @@ public class PathSharingRegressionTest extends ValidationTestBase {
 
     @Test
     public void customBuiltViolationPathsWithKeyAndIndexAreCorrect() {
-        final Set<String> paths = pathsOf(validator.validate(new Holder()));
+        final Set<ConstraintViolation<Holder>> violations = validator.validate(new Holder());
+        final Set<Object> keys = new HashSet<>();
+        violations.forEach(v -> v.getPropertyPath().forEach(node -> {
+            if (node.getKey() != null) {
+                keys.add(node.getKey());
+            }
+        }));
+        assertEquals(Set.of(1, "1", 1L), keys);
+        final Set<String> paths = pathsOf(violations);
         // per the Bean Validation node-builder API the key/index attaches to the node preceding the added one
-        assertTrue("expected keyed path, got " + paths, paths.contains("field[myKey].prop"));
+        assertTrue("expected keyed path, got " + paths, paths.contains("field[1].prop"));
         assertTrue("expected indexed path, got " + paths, paths.contains("field[3].other"));
         assertEquals(2, paths.size());
     }

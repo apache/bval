@@ -19,20 +19,29 @@
 
 package org.apache.bval.jsr;
 
+import static java.lang.annotation.ElementType.ANNOTATION_TYPE;
 import static java.lang.annotation.ElementType.FIELD;
 import static java.lang.annotation.ElementType.METHOD;
 import static java.lang.annotation.ElementType.TYPE;
 import static java.lang.annotation.RetentionPolicy.RUNTIME;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import java.lang.annotation.Annotation;
 import java.lang.annotation.Documented;
+import java.lang.annotation.Repeatable;
 import java.lang.annotation.Retention;
 import java.lang.annotation.Target;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 import jakarta.validation.Constraint;
+import jakarta.validation.ConstraintValidator;
+import jakarta.validation.ConstraintValidatorContext;
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.OverridesAttribute;
 import jakarta.validation.Payload;
@@ -42,6 +51,7 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import jakarta.validation.metadata.ConstraintDescriptor;
 
+import org.junit.Before;
 import org.junit.Test;
 
 /**
@@ -51,6 +61,14 @@ import org.junit.Test;
  * @author Carlos Vara
  */
 public class ConstraintCompositionTest extends ValidationTestBase {
+
+    /** Names of the {@link Fail} constraints evaluated by the current test. */
+    private static final List<String> EVALUATED = new ArrayList<>();
+
+    @Before
+    public void clearEvaluated() {
+        EVALUATED.clear();
+    }
 
     /**
      * Check correct group inheritance on constraint composition on a 1 level
@@ -184,6 +202,92 @@ public class ConstraintCompositionTest extends ValidationTestBase {
             ((Annotation) violation.getConstraintDescriptor().getAnnotation()).annotationType());
     }
 
+    /**
+     * Checks that evaluation of the composing constraints stops at the first
+     * failing one when using {@link ReportAsSingleViolation}. Which one is
+     * evaluated first is not specified.
+     */
+    @Test
+    public void testReportAsSingleViolationStopsAtFirstFailure() {
+        assertViolations(new Object() {
+            @FailSingle
+            String value;
+        }, "single");
+        assertEquals("Only 1 composing constraint should be evaluated", 1, EVALUATED.size());
+    }
+
+    /**
+     * Checks that all composing constraints are evaluated and reported without
+     * {@link ReportAsSingleViolation}.
+     */
+    @Test
+    public void testAllComposingConstraintsEvaluatedByDefault() {
+        assertViolations(new Object() {
+            @FailAll
+            String value;
+        }, "a", "b");
+        assertEquals("Both composing constraints should be evaluated", 2, EVALUATED.size());
+    }
+
+    /**
+     * Checks that a composing validator is not called, and so cannot throw, for
+     * a value another one has already rejected.
+     */
+    @Test
+    public void testReportAsSingleViolationSkipsThrowingValidator() {
+        assertViolations(new Object() {
+            @FailThenThrowSingle
+            String value;
+        }, "failThenThrow");
+    }
+
+    @Test
+    public void testReportAsSingleViolationOnOuterConstraintOnly() {
+        assertViolations(new Object() {
+            @OuterSingle
+            String value;
+        }, "outerSingle");
+        assertFalse("A composing constraint should be evaluated", EVALUATED.isEmpty());
+        assertTrue("Only 1 direct composing constraint should be evaluated: " + EVALUATED,
+            EVALUATED.size() == 1 || !EVALUATED.contains("c"));
+    }
+
+    @Test
+    public void testReportAsSingleViolationOnInnerConstraintOnly() {
+        assertViolations(new Object() {
+            @OuterAll
+            String value;
+        }, "single", "c");
+        assertTrue("The outer constraint should evaluate all its constraints", EVALUATED.contains("c"));
+        assertEquals("The inner constraint should stop at its first failure", 2, EVALUATED.size());
+    }
+
+    /**
+     * Checks that a composed constraint which has its own validator is reported
+     * once, whether its own validator or a composing constraint fails.
+     */
+    @Test
+    public void testReportAsSingleViolationWithOwnValidator() {
+        assertViolations(new Object() {
+            @OwnValidatorSingle(accept = true)
+            String value;
+        }, "own");
+        assertEquals("Only 1 composing constraint should be evaluated", 1, EVALUATED.size());
+
+        EVALUATED.clear();
+        assertViolations(new Object() {
+            @OwnValidatorSingle(accept = false)
+            String value;
+        }, "own");
+        assertTrue("At most 1 composing constraint should be evaluated", EVALUATED.size() <= 1);
+    }
+
+    private void assertViolations(Object bean, String... messages) {
+        List<String> actual = validator.validate(bean).stream().map(ConstraintViolation::getMessage).sorted()
+            .collect(Collectors.toList());
+        assertEquals(Arrays.stream(messages).sorted().collect(Collectors.toList()), actual);
+    }
+
     public static class Person {
         @PersonName
         String name;
@@ -261,6 +365,151 @@ public class ConstraintCompositionTest extends ValidationTestBase {
         Class<?>[] groups() default {};
 
         Class<? extends Payload>[] payload() default {};
+    }
+
+    @Repeatable(Fail.List.class)
+    @Constraint(validatedBy = { FailValidator.class })
+    @Documented
+    @Target({ METHOD, FIELD, TYPE, ANNOTATION_TYPE })
+    @Retention(RUNTIME)
+    public static @interface Fail {
+        String message() default "fail";
+
+        Class<?>[] groups() default {};
+
+        Class<? extends Payload>[] payload() default {};
+
+        /** Whether to throw if another {@link Fail} constraint has already rejected the value. */
+        boolean throwIfRejected() default false;
+
+        @Documented
+        @Target({ METHOD, FIELD, TYPE, ANNOTATION_TYPE })
+        @Retention(RUNTIME)
+        @interface List {
+            Fail[] value();
+        }
+    }
+
+    @Fail(message = "a")
+    @Fail(message = "b")
+    @ReportAsSingleViolation
+    @Constraint(validatedBy = {})
+    @Documented
+    @Target({ METHOD, FIELD, TYPE, ANNOTATION_TYPE })
+    @Retention(RUNTIME)
+    public static @interface FailSingle {
+        String message() default "single";
+
+        Class<?>[] groups() default {};
+
+        Class<? extends Payload>[] payload() default {};
+    }
+
+    @Fail(message = "a")
+    @Fail(message = "b")
+    @Constraint(validatedBy = {})
+    @Documented
+    @Target({ METHOD, FIELD, TYPE, ANNOTATION_TYPE })
+    @Retention(RUNTIME)
+    public static @interface FailAll {
+        String message() default "all";
+
+        Class<?>[] groups() default {};
+
+        Class<? extends Payload>[] payload() default {};
+    }
+
+    @FailAll
+    @Fail(message = "c")
+    @ReportAsSingleViolation
+    @Constraint(validatedBy = {})
+    @Documented
+    @Target({ METHOD, FIELD, TYPE, ANNOTATION_TYPE })
+    @Retention(RUNTIME)
+    public static @interface OuterSingle {
+        String message() default "outerSingle";
+
+        Class<?>[] groups() default {};
+
+        Class<? extends Payload>[] payload() default {};
+    }
+
+    @FailSingle
+    @Fail(message = "c")
+    @Constraint(validatedBy = {})
+    @Documented
+    @Target({ METHOD, FIELD, TYPE, ANNOTATION_TYPE })
+    @Retention(RUNTIME)
+    public static @interface OuterAll {
+        String message() default "outerAll";
+
+        Class<?>[] groups() default {};
+
+        Class<? extends Payload>[] payload() default {};
+    }
+
+    @Fail(message = "a")
+    @Fail(message = "b")
+    @ReportAsSingleViolation
+    @Constraint(validatedBy = { OwnValidator.class })
+    @Documented
+    @Target({ METHOD, FIELD, TYPE, ANNOTATION_TYPE })
+    @Retention(RUNTIME)
+    public static @interface OwnValidatorSingle {
+        String message() default "own";
+
+        Class<?>[] groups() default {};
+
+        Class<? extends Payload>[] payload() default {};
+
+        boolean accept();
+    }
+
+    @Fail(message = "a", throwIfRejected = true)
+    @Fail(message = "b", throwIfRejected = true)
+    @ReportAsSingleViolation
+    @Constraint(validatedBy = {})
+    @Documented
+    @Target({ METHOD, FIELD, TYPE, ANNOTATION_TYPE })
+    @Retention(RUNTIME)
+    public static @interface FailThenThrowSingle {
+        String message() default "failThenThrow";
+
+        Class<?>[] groups() default {};
+
+        Class<? extends Payload>[] payload() default {};
+    }
+
+    public static class FailValidator implements ConstraintValidator<Fail, Object> {
+        private Fail annotation;
+
+        @Override
+        public void initialize(Fail annotation) {
+            this.annotation = annotation;
+        }
+
+        @Override
+        public boolean isValid(Object value, ConstraintValidatorContext context) {
+            if (annotation.throwIfRejected() && !EVALUATED.isEmpty()) {
+                throw new IllegalStateException("value was already rejected by " + EVALUATED);
+            }
+            EVALUATED.add(annotation.message());
+            return false;
+        }
+    }
+
+    public static class OwnValidator implements ConstraintValidator<OwnValidatorSingle, Object> {
+        private boolean accept;
+
+        @Override
+        public void initialize(OwnValidatorSingle annotation) {
+            accept = annotation.accept();
+        }
+
+        @Override
+        public boolean isValid(Object value, ConstraintValidatorContext context) {
+            return accept;
+        }
     }
 
     public static interface Group1 {

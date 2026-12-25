@@ -178,14 +178,20 @@ public abstract class ValidationJob<T> {
             if (constraint.getComposingConstraints().isEmpty()) {
                 return true;
             }
+            final boolean singleViolation = constraint.isReportAsSingleViolation();
             @SuppressWarnings("unchecked")
             final Consumer<ConstraintViolation<T>> effectiveSink =
-                    constraint.isReportAsSingleViolation() ? (Consumer<ConstraintViolation<T>>) DISCARD : sink;
+                    singleViolation ? (Consumer<ConstraintViolation<T>>) DISCARD : sink;
 
-            // evaluate all composing constraints, even after one has failed:
+            // evaluate all composing constraints, even after one has failed, unless reported as a single violation:
             boolean allValid = true;
             for (final ConstraintDescriptor<?> c : constraint.getComposingConstraints()) {
-                allValid &= validate((ConstraintD<?>) c, effectiveSink);
+                if (!validate((ConstraintD<?>) c, effectiveSink)) {
+                    if (singleViolation) {
+                        return false;
+                    }
+                    allValid = false;
+                }
             }
             return allValid;
         }

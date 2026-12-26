@@ -21,6 +21,7 @@ import org.junit.Test;
 
 import jakarta.validation.Payload;
 import java.lang.annotation.Annotation;
+import java.util.Locale;
 
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
@@ -53,6 +54,17 @@ public class DomainValidatorTest {
 
         assertTrue("i.have.an-example.domain.name should validate",
             validator.isValid("i.have.an-example.domain.name", null));
+    }
+
+    @Test
+    public void testUppercaseTldWithTurkishLocale() {
+        final Locale original = Locale.getDefault();
+        try {
+            Locale.setDefault(Locale.forLanguageTag("tr-TR"));
+            assertTrue(validator.isValid("EXAMPLE.IN", null));
+        } finally {
+            Locale.setDefault(original);
+        }
     }
 
     @Test

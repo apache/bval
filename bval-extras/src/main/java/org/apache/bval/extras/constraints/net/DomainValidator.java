@@ -26,6 +26,7 @@ import java.util.regex.Pattern;
 
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.Locale;
 
 /**
  * <p><b>Domain name</b> validation routines.</p>
@@ -100,7 +101,7 @@ public class DomainValidator implements ConstraintValidator<Domain, CharSequence
             return true;
         }
 
-        tld = chompLeadingDot(tld).toLowerCase();
+        tld = chompLeadingDot(tld).toLowerCase(Locale.ROOT);
         return isValidInfrastructureTld(tld) || isValidGenericTld(tld) || isValidCountryCodeTld(tld);
     }
 

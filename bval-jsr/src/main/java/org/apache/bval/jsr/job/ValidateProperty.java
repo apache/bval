@@ -21,14 +21,17 @@ package org.apache.bval.jsr.job;
 import java.lang.reflect.Array;
 import java.lang.reflect.Type;
 import java.lang.reflect.TypeVariable;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.ValidationException;
@@ -77,6 +80,8 @@ public final class ValidateProperty<T> extends ValidationJob<T> {
         final GraphContext rootContext;
         final ObjectWrapper<GraphContext> leafContext;
         final ObjectWrapper<Object> value;
+        /** Bean holding the most recently visited property, empty if the path leads through {@code null}. */
+        final ObjectWrapper<Object> propertyBean = new ObjectWrapper<>();
 
         ForBeanProperty(ApacheFactoryContext validatorContext, T bean) {
             super();
@@ -96,7 +101,13 @@ public final class ValidateProperty<T> extends ValidationJob<T> {
         public PathNavigation.Callback<?> callback(PathImpl.Builder pathBuilder, FindDescriptor findDescriptor,
             ObjectWrapper<Boolean> reachable) {
             return new WalkGraph(validatorContext, rootBean.getClass(), pathBuilder, findDescriptor, value, reachable,
-                (p, v) -> leafContext.accept(p.isRootPath() ? rootContext : rootContext.child(p, v)));
+                (p, v) -> leafContext.accept(p.isRootPath() ? rootContext : rootContext.child(p, v))) {
+                @Override
+                public void handleProperty(String name) {
+                    propertyBean.accept(value.get());
+                    super.handleProperty(name);
+                }
+            };
         }
 
         @Override
@@ -104,8 +115,16 @@ public final class ValidateProperty<T> extends ValidationJob<T> {
             if (job.descriptor instanceof BeanDescriptor) {
                 return job.new LeafFrame<>(leafContext.get());
             }
-            return job.new PropertyFrame<PropertyD<?>>(job.new BeanFrame<>(leafContext.get()),
-                (PropertyD<?>) job.descriptor, leafContext.get().child(path, value.get()));
+            return job.propertyFrame(job.new BeanFrame<>(leafContext.get()),
+                d -> leafContext.get().child(path, getValue(job, d)));
+        }
+
+        private Object getValue(ValidateProperty<T> job, PropertyD<?> property) {
+            if (property == job.descriptor) {
+                // already read while walking the graph
+                return value.get();
+            }
+            return propertyBean.optional().isPresent() ? property.readChild(leafContext.get()).getValue() : null;
         }
     }
 
@@ -139,7 +158,7 @@ public final class ValidateProperty<T> extends ValidationJob<T> {
             if (job.descriptor instanceof BeanDescriptor) {
                 return job.new LeafFrame<>(context);
             }
-            return job.new PropertyFrame<PropertyD<?>>(null, (PropertyD<?>) job.descriptor, context);
+            return job.propertyFrame(null, d -> context);
         }
     }
 
@@ -194,6 +213,11 @@ public final class ValidateProperty<T> extends ValidationJob<T> {
     private static class FindDescriptor implements PathNavigation.Callback<ElementD<?, ?>> {
         private final ApacheFactoryContext validatorContext;
         Step current;
+        /**
+         * If {@link #current} is a property, its parts: the field and the getter if both are constrained, else just
+         * the one. The first is what {@link #current} wraps.
+         */
+        List<PropertyD<?>> properties = Collections.emptyList();
 
         FindDescriptor(ApacheFactoryContext validatorContext, Class<?> beanClass) {
             this.validatorContext = validatorContext;
@@ -214,7 +238,9 @@ public final class ValidateProperty<T> extends ValidationJob<T> {
                 Exceptions.raise(IllegalArgumentException::new, "Unknown property %s of %s", name,
                     bean.getElementClass());
             }
-            current = new DescriptorWrapper(property);
+            properties = new ArrayList<>();
+            ComposedD.forEachUnwrapped(property, PropertyD.class, properties::add);
+            current = new DescriptorWrapper(properties.get(0));
         }
 
         @Override
@@ -224,6 +250,7 @@ public final class ValidateProperty<T> extends ValidationJob<T> {
 
         @Override
         public void handleGenericInIterable() {
+            properties = Collections.emptyList();
             final ElementDescriptor desc = current.element();
             if (desc instanceof CascadableContainerD<?, ?>) {
                 final Step containerElement = handleContainerElement((CascadableContainerD<?, ?>) desc);
@@ -310,21 +337,25 @@ public final class ValidateProperty<T> extends ValidationJob<T> {
             findDescriptor.handleProperty(name);
 
             if (reachable.get().booleanValue()) {
+                final List<PropertyD<?>> properties = findDescriptor.properties;
                 try {
-                    reachable.accept(validatorContext.getTraversableResolver().isReachable(value.get(),
-                        pathBuilder.result().getLeafNode(), rootBeanClass, p,
-                        findDescriptor.result().getElementType()));
+                    properties.removeIf(d -> !validatorContext.getTraversableResolver().isReachable(value.get(),
+                        pathBuilder.result().getLeafNode(), rootBeanClass, p, d.getElementType()));
                 } catch (ValidationException ve) {
                     throw ve;
                 } catch (Exception e) {
                     throw new ValidationException(e);
                 }
+                if (properties.isEmpty()) {
+                    reachable.accept(Boolean.FALSE);
+                } else {
+                    findDescriptor.current = new DescriptorWrapper(properties.get(0));
+                }
             }
             if (reachable.get().booleanValue() && value.optional().isPresent() && recordLeaf != null) {
                 recordLeaf.accept(p, value.get());
 
-                final PropertyD<?> propertyD =
-                    ComposedD.unwrap(findDescriptor.current.element(), PropertyD.class).findFirst().get();
+                final PropertyD<?> propertyD = findDescriptor.properties.get(0);
                 try {
                     value.accept(propertyD.getValue(value.get()));
                 } catch (Exception e) {
@@ -463,12 +494,39 @@ public final class ValidateProperty<T> extends ValidationJob<T> {
         }
     }
 
+    /**
+     * Validates the field and the getter of a property together, so that they share the steps of a group sequence.
+     */
+    class ComposedPropertyFrame extends PropertyFrame<PropertyD<?>> {
+        private final ValidationJob<T>.Frame<?> other;
+
+        ComposedPropertyFrame(ValidationJob<T>.Frame<?> parent, PropertyD<?> descriptor, GraphContext context,
+            ValidationJob<T>.Frame<?> other) {
+            super(parent, descriptor, context);
+            this.other = other;
+        }
+
+        @Override
+        void validateDescriptorConstraints(GroupStrategy groups, Consumer<ConstraintViolation<T>> sink) {
+            super.validateDescriptorConstraints(groups, sink);
+            other.validateDescriptorConstraints(groups, sink);
+        }
+
+        @Override
+        void recurse(GroupStrategy groups, Consumer<ConstraintViolation<T>> sink) {
+            super.recurse(groups, sink);
+            other.recurse(groups, sink);
+        }
+    }
+
     private final Strategy<T> strategy;
     private final Class<T> rootBeanClass;
     private final PathImpl propertyPath;
     private final T rootBean;
     private final boolean reachable;
     private ElementD<?, ?> descriptor;
+    /** If {@link #descriptor} is a property, its parts to validate, starting with {@link #descriptor} itself. */
+    private final List<PropertyD<?>> properties;
     private boolean cascade;
 
     private ValidateProperty(Strategy<T> strategy, ApacheFactoryContext validatorContext, Class<T> rootBeanClass,
@@ -489,6 +547,7 @@ public final class ValidateProperty<T> extends ValidationJob<T> {
 
         this.propertyPath = pathBuilder.result();
         this.descriptor = findDescriptor.result();
+        this.properties = findDescriptor.properties;
         this.rootBean = strategy.getRootBean();
         this.reachable = reachable.get().booleanValue();
     }
@@ -508,6 +567,10 @@ public final class ValidateProperty<T> extends ValidationJob<T> {
             }
             descriptor = (ElementD<?, ?>) validatorContext.getDescriptorManager().getBeanDescriptor(t);
         } else if (hasWork()) {
+            // the types of field and getter may differ; validate what can hold the value
+            if (properties.removeIf(d -> !TypeUtils.isInstance(value, d.getElementClass())) && !properties.isEmpty()) {
+                descriptor = properties.get(0);
+            }
             final Class<?> propertyType = descriptor.getElementClass();
             if (!TypeUtils.isInstance(value, propertyType)) {
                 Exceptions.raise(IllegalArgumentException::new, "%s is not an instance of %s", value, propertyType);
@@ -535,6 +598,16 @@ public final class ValidateProperty<T> extends ValidationJob<T> {
     protected Frame<?> computeBaseFrame() {
         // TODO assign bean as its own property and figure out what to do
         return strategy.frame(this, propertyPath);
+    }
+
+    private Frame<?> propertyFrame(Frame<?> parent, Function<PropertyD<?>, GraphContext> contexts) {
+        Frame<?> result = null;
+        for (int i = properties.size() - 1; i >= 0; i--) {
+            final PropertyD<?> d = properties.get(i);
+            result = result == null ? new PropertyFrame<>(parent, d, contexts.apply(d))
+                : new ComposedPropertyFrame(parent, d, contexts.apply(d), result);
+        }
+        return result;
     }
 
     @Override

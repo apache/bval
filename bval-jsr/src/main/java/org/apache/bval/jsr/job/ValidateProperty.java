@@ -33,8 +33,6 @@ import java.util.function.Consumer;
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.ValidationException;
 import jakarta.validation.metadata.BeanDescriptor;
-import jakarta.validation.metadata.CascadableDescriptor;
-import jakarta.validation.metadata.ContainerDescriptor;
 import jakarta.validation.metadata.ContainerElementTypeDescriptor;
 import jakarta.validation.metadata.ElementDescriptor;
 import jakarta.validation.metadata.PropertyDescriptor;
@@ -451,7 +449,7 @@ public final class ValidateProperty<T> extends ValidationJob<T> {
         }
     }
 
-    class PropertyFrame<D extends ElementD<?, ?> & CascadableDescriptor & ContainerDescriptor> extends SproutFrame<D> {
+    class PropertyFrame<D extends CascadableContainerD<?, ?>> extends SproutFrame<D> {
 
         PropertyFrame(ValidationJob<T>.Frame<?> parent, D descriptor, GraphContext context) {
             super(parent, descriptor, context);

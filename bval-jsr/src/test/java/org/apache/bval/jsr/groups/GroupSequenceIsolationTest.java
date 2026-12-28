@@ -41,6 +41,117 @@ import org.junit.Test;
  * @author Carlos Vara
  */
 public class GroupSequenceIsolationTest extends ValidationTestBase {
+    @GroupSequence({ Default.class, GroupA1.class })
+    interface DefaultFirst {
+    }
+
+    @GroupSequence({ GroupA1.class, Default.class })
+    interface DefaultLast {
+    }
+
+    static class BothInvalid {
+        @NotNull String primary;
+        @NotNull(groups = GroupA1.class) String secondary;
+    }
+
+    @Test
+    public void oppositeSequencesKeepTheirOrderOnTheSameValidator() {
+        final BothInvalid bean = new BothInvalid();
+        assertEquals(set("primary"), violationPaths(validator.validate(bean, DefaultFirst.class)));
+        assertEquals(set("secondary"), violationPaths(validator.validate(bean, DefaultLast.class)));
+        assertEquals(set("primary"), violationPaths(validator.validate(bean, DefaultFirst.class)));
+    }
+
+    interface G1 {
+    }
+
+    interface G2 {
+    }
+
+    interface G3 {
+    }
+
+    interface G4 {
+    }
+
+    @GroupSequence({ G1.class, G2.class, G3.class })
+    interface Ascending {
+    }
+
+    @GroupSequence({ G2.class, G3.class, G1.class })
+    interface Rotated {
+    }
+
+    static class OneFieldPerGroup {
+        @NotNull(groups = G1.class) String g1;
+        @NotNull(groups = G2.class) String g2;
+        @NotNull(groups = G3.class) String g3;
+        @NotNull(groups = G4.class) String g4;
+    }
+
+    /**
+     * A failing group ends its sequence even if its violation was already reported by another sequence.
+     */
+    @Test
+    public void sequenceStopsAtFailureAlreadyReportedByAnotherSequence() {
+        final OneFieldPerGroup bean = new OneFieldPerGroup();
+        bean.g1 = "valid";
+        assertEquals(set("g2"), violationPaths(validator.validate(bean, Ascending.class, Rotated.class)));
+        assertEquals(set("g2"), violationPaths(validator.validate(bean, Rotated.class, Ascending.class)));
+    }
+
+    /**
+     * Requests more group combinations than descriptors cache, repeatedly.
+     */
+    @Test
+    public void groupCombinationsBeyondTheCacheLimitAreValidated() {
+        final Class<?>[] all = { G1.class, G2.class, G3.class, G4.class };
+        final OneFieldPerGroup bean = new OneFieldPerGroup();
+        for (int round = 0; round < 2; round++) {
+            for (int mask = 1; mask < 1 << all.length; mask++) {
+                final Set<Class<?>> groups = new LinkedHashSet<>();
+                final Set<String> expected = new HashSet<>();
+                for (int i = 0; i < all.length; i++) {
+                    if ((mask & 1 << i) != 0) {
+                        groups.add(all[i]);
+                        expected.add("g" + (i + 1));
+                    }
+                }
+                assertEquals(expected, violationPaths(validator.validate(bean, groups.toArray(new Class<?>[0]))));
+            }
+        }
+    }
+
+    public static class CountingGetters {
+        int firstReads;
+        int secondReads;
+        String first;
+
+        @NotNull(groups = G1.class)
+        public String getFirst() {
+            firstReads++;
+            return first;
+        }
+
+        @NotNull(groups = G2.class)
+        public String getSecond() {
+            secondReads++;
+            return null;
+        }
+    }
+
+    @Test
+    public void getterOfLaterGroupIsOnlyReadOnceThatGroupIsReached() {
+        final CountingGetters bean = new CountingGetters();
+        assertEquals(set("first"), violationPaths(validator.validate(bean, Ascending.class)));
+        assertEquals(1, bean.firstReads);
+        assertEquals(0, bean.secondReads);
+
+        bean.first = "valid";
+        assertEquals(set("second"), violationPaths(validator.validate(bean, Ascending.class)));
+        assertEquals(2, bean.firstReads);
+        assertEquals(1, bean.secondReads);
+    }
 
     /**
      * When validating the {@link Default} group in a bean whose class doesn't

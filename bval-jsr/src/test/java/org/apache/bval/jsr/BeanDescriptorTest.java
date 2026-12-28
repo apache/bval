@@ -35,6 +35,8 @@ import java.util.Set;
 
 import jakarta.validation.Constraint;
 import jakarta.validation.Payload;
+import jakarta.validation.Validation;
+import jakarta.validation.ValidatorFactory;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.groups.Default;
 import jakarta.validation.metadata.BeanDescriptor;
@@ -44,6 +46,7 @@ import jakarta.validation.metadata.ElementDescriptor.ConstraintFinder;
 import jakarta.validation.metadata.PropertyDescriptor;
 import jakarta.validation.metadata.Scope;
 
+import org.apache.bval.jsr.descriptor.DescriptorManager;
 import org.apache.bval.jsr.util.TestUtils;
 import org.junit.Test;
 
@@ -179,6 +182,30 @@ public class BeanDescriptorTest extends ValidationTestBase {
         final BeanDescriptor objectDescriptor = validator.getConstraintsForClass(Object.class);
         assertNotNull(objectDescriptor);
         assertSame(objectDescriptor, validator.getConstraintsForClass(Object.class));
+    }
+
+    @Test
+    public void testRuntimeDescriptorsAreScopedToFactoryAndClearedTogether() {
+        final DescriptorManager manager = factory.unwrap(ApacheValidatorFactory.class).getDescriptorManager();
+        final BeanDescriptor form = validator.getConstraintsForClass(Form.class);
+        assertSame(form, manager.getBeanDescriptorForRuntimeClass(Form$$Proxy.class));
+        assertSame(form, manager.getBeanDescriptorForRuntimeClass(Form.class));
+
+        try (ValidatorFactory other = Validation.buildDefaultValidatorFactory()) {
+            final DescriptorManager otherManager = other.unwrap(ApacheValidatorFactory.class).getDescriptorManager();
+            final BeanDescriptor proxy = otherManager.getBeanDescriptorForRuntimeClass(Form$$Proxy.class);
+            assertNotSame(form, proxy);
+            assertSame(otherManager.getBeanDescriptor(Form.class), proxy);
+
+            otherManager.clear();
+            final BeanDescriptor refreshed = otherManager.getBeanDescriptorForRuntimeClass(Form$$Proxy.class);
+            assertNotSame(proxy, refreshed);
+            assertSame(otherManager.getBeanDescriptor(Form.class), refreshed);
+            assertSame(form, manager.getBeanDescriptorForRuntimeClass(Form$$Proxy.class));
+        }
+    }
+
+    public static class Form$$Proxy extends Form {
     }
 
     public static class Form {

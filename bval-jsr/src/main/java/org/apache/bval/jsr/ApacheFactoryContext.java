@@ -199,7 +199,7 @@ public class ApacheFactoryContext implements ValidatorContext {
      */
     public ConstraintValidator getOrComputeConstraintValidator(final ConstraintD<?> constraint, final Supplier<ConstraintValidator> computer) {
         final ConcurrentMap<ConstraintD<?>, ConstraintValidator<?, ?>> constraintsCache = factory.getConstraintsCache().getValidators();
-        return constraintsCache.computeIfAbsent(constraint, c -> {
+        final ConstraintValidator<?, ?> validator = constraintsCache.computeIfAbsent(constraint, c -> {
             final ConstraintValidator instance = computer.get();
             if (instance != null) {
                 try {
@@ -212,5 +212,7 @@ public class ApacheFactoryContext implements ValidatorContext {
             }
             return instance;
         });
+        constraint.setValidator(validator);
+        return validator;
     }
 }

@@ -133,13 +133,15 @@ public class DefaultMessageInterpolatorTest {
 
     @Test
     public void testInterpolateFromDefaultResources() {
-        String msg = interpolator.interpolate("{org.apache.bval.constraints.NotEmpty.message}",
-            context("",
-                () -> validator.getConstraintsForClass(Author.class).getConstraintsForProperty("lastName")
-                    .getConstraintDescriptors().stream().filter(forConstraintType(NotEmpty.class)).findFirst()
-                    .orElseThrow(() -> new AssertionError("expected constraint missing"))));
+        final String template = "{org.apache.bval.constraints.NotEmpty.message}";
+        final MessageInterpolator.Context context = context("",
+            () -> validator.getConstraintsForClass(Author.class).getConstraintsForProperty("lastName")
+                .getConstraintDescriptors().stream().filter(forConstraintType(NotEmpty.class)).findFirst()
+                .orElseThrow(() -> new AssertionError("expected constraint missing")));
 
-        assertEquals("may not be empty", msg);
+        assertEquals("may not be empty", interpolator.interpolate(template, context));
+        assertEquals("darf nicht leer sein", interpolator.interpolate(template, context, Locale.GERMAN));
+        assertEquals("may not be empty", interpolator.interpolate(template, context));
     }
 
     /**
